@@ -58,12 +58,6 @@ func TestOpenAIOverloadAfterEmptyProgressSwitchesWithoutOptIn(t *testing.T) {
 					req := httptest.NewRequest(http.MethodPost, endpoint.path, strings.NewReader(endpoint.body))
 					rec := httptest.NewRecorder()
 					router.ServeHTTP(rec, req)
-					if streaming && endpoint.path != "/v1/chat/completions" && progress.name == "encrypted_reasoning" {
-						require.Equal(t, []int64{801}, upstream.hits, "emitted encrypted reasoning commits the response stream")
-						require.Contains(t, rec.Body.String(), "failed-attempt-ciphertext")
-						require.NotContains(t, rec.Body.String(), "healthy")
-						return
-					}
 					if progress.output {
 						require.Equal(t, []int64{801}, upstream.hits, rec.Body.String())
 						require.Contains(t, rec.Body.String(), "partial")
@@ -80,5 +74,46 @@ func TestOpenAIOverloadAfterEmptyProgressSwitchesWithoutOptIn(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestOpenAIAPIKeyUpstreamUnavailableAfterEncryptedReasoningSwitchesAccount(t *testing.T) {
+	for _, passthrough := range []bool{false, true} {
+		t.Run(fmt.Sprintf("passthrough=%t", passthrough), func(t *testing.T) {
+			upstream := &requestAccountRetryUpstream{
+				eventType:  "response.failed",
+				errorBody:  `{"error":{"code":"upstream_unavailable","message":"Upstream service is unavailable.","type":"server_error"}}`,
+				failureIDs: map[int64]bool{1470: true},
+				preamble: "data: {\"type\":\"response.in_progress\"}\n\n" +
+					"data: {\"type\":\"response.output_item.added\",\"sequence_number\":2,\"item\":{\"id\":\"rs_bps_failed\",\"type\":\"reasoning\",\"summary\":[]}}\n\n" +
+					"data: {\"type\":\"response.output_item.done\",\"sequence_number\":3,\"item\":{\"id\":\"rs_bps_failed\",\"type\":\"reasoning\",\"summary\":[],\"encrypted_content\":\"failed-bps-ciphertext\"}}\n\n",
+			}
+			accounts := []service.Account{
+				{
+					ID: 1470, Name: "codex-proxy-rs-bps", Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+					Status: service.StatusActive, Schedulable: true, Concurrency: 1, Priority: 1,
+					Credentials: map[string]any{"api_key": "sk-upstream-1", "base_url": "https://bps-proxy.example.test/v1"},
+					Extra:       map[string]any{"openai_passthrough": passthrough},
+				},
+				{
+					ID: 1471, Name: "fallback-upstream", Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,
+					Status: service.StatusActive, Schedulable: true, Concurrency: 1, Priority: 2,
+					Credentials: map[string]any{"api_key": "sk-upstream-2", "base_url": "https://fallback.example.test/v1"},
+					Extra:       map[string]any{"openai_passthrough": passthrough},
+				},
+			}
+			router := newOpenAI502503RouterWithAccounts(t, upstream, accounts)
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-6.1-sol","stream":true,"input":"hello"}`))
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.GreaterOrEqual(t, len(upstream.hits), 2, rec.Body.String())
+			require.Equal(t, int64(1470), upstream.hits[0])
+			require.Equal(t, int64(1471), upstream.hits[len(upstream.hits)-1])
+			require.Contains(t, rec.Body.String(), "healthy")
+			require.NotContains(t, rec.Body.String(), "failed-bps-ciphertext")
+			require.NotContains(t, rec.Body.String(), "upstream_unavailable")
+		})
 	}
 }

@@ -68,6 +68,14 @@ func TestOpenAIEncryptedReasoningStreamReplayBoundary(t *testing.T) {
 					}
 					require.Error(t, err)
 					var failover *UpstreamFailoverError
+					if tc.output == "" {
+						require.ErrorAs(t, err, &failover)
+						require.True(t, failover.ShouldRetryNextAccount())
+						require.False(t, failover.RetryableOnSameAccount)
+						require.Empty(t, rec.Body.String())
+						require.False(t, c.Writer.Written())
+						return
+					}
 					require.NotErrorAs(t, err, &failover)
 					require.Contains(t, rec.Body.String(), "fixture-ciphertext")
 					rawEvents, exists := c.Get(OpsUpstreamErrorsKey)
@@ -76,17 +84,56 @@ func TestOpenAIEncryptedReasoningStreamReplayBoundary(t *testing.T) {
 					event := opsEvents[len(opsEvents)-1]
 					require.Equal(t, "stream_failed", event.Kind)
 					require.Equal(t, "downstream_response_committed", event.FailoverSuppressedReason)
-					require.Equal(t, "response.output_item.done", event.FirstOutputEventType)
-					require.Equal(t, "reasoning", event.FirstOutputItemType)
+					require.Equal(t, tc.firstEvent, event.FirstOutputEventType)
+					require.Equal(t, tc.firstItem, event.FirstOutputItemType)
 					require.LessOrEqual(t, len(event.Detail), 64)
 					// The diagnostic remains available even when the raw response was truncated.
 					rawJSON := marshalOpsUpstreamErrors(opsEvents)
 					require.NotNil(t, rawJSON)
 					parsed, parseErr := ParseOpsUpstreamErrors(*rawJSON)
 					require.NoError(t, parseErr)
-					require.Equal(t, "response.output_item.done", parsed[len(parsed)-1].FirstOutputEventType)
+					require.Equal(t, tc.firstEvent, parsed[len(parsed)-1].FirstOutputEventType)
 				})
 			}
 		}
+	}
+}
+
+func TestOpenAIEncryptedReasoningUpstreamUnavailableFailsOver(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, passthrough := range []bool{false, true} {
+		t.Run(fmt.Sprintf("passthrough=%t", passthrough), func(t *testing.T) {
+			cfg := &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}
+			svc := &OpenAIGatewayService{cfg: cfg}
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			events := []string{
+				`{"type":"response.created","sequence_number":0,"response":{"id":"resp_bps_proxy"}}`,
+				`{"type":"response.in_progress","sequence_number":1}`,
+				`{"type":"response.output_item.added","sequence_number":2,"item":{"id":"rs_bps_proxy","type":"reasoning","summary":[]}}`,
+				`{"type":"response.output_item.done","sequence_number":3,"item":{"id":"rs_bps_proxy","type":"reasoning","summary":[],"encrypted_content":"fixture-ciphertext"}}`,
+				`{"error":{"code":"upstream_unavailable","message":"Upstream service is unavailable.","type":"server_error"},"response":{"error":{"code":"upstream_unavailable","message":"Upstream service is unavailable.","type":"server_error"},"id":"resp_bps_proxy","status":"failed"},"type":"response.failed"}`,
+			}
+			stream := "data: " + strings.Join(events, "\n\ndata: ") + "\n\n"
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"X-Request-Id": {"req_bps_proxy"}},
+				Body:       io.NopCloser(strings.NewReader(stream)),
+			}
+			account := &Account{ID: 1470, Name: "codex-proxy-rs-bps", Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+			var err error
+			if passthrough {
+				_, err = svc.handleStreamingResponsePassthrough(c.Request.Context(), resp, c, account, time.Now(), "gpt-6.1-sol", "gpt-6.1-sol")
+			} else {
+				_, err = svc.handleStreamingResponse(c.Request.Context(), resp, c, account, time.Now(), "gpt-6.1-sol", "gpt-6.1-sol")
+			}
+			var failover *UpstreamFailoverError
+			require.ErrorAs(t, err, &failover)
+			require.Equal(t, http.StatusBadGateway, failover.StatusCode)
+			require.True(t, failover.ShouldRetryNextAccount())
+			require.Empty(t, rec.Body.String())
+			require.False(t, c.Writer.Written())
+		})
 	}
 }

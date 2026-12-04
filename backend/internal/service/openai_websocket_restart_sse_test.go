@@ -17,15 +17,24 @@ import (
 func TestOpenAIWebSocketRestartSSEBeforeOutput(t *testing.T) {
 	for _, passthrough := range []bool{false, true} {
 		for _, terminal := range []string{"error", "response.failed"} {
-			for _, output := range []string{"", `{"type":"response.output_text.delta","delta":"generated"}`, `{"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"fixture-cipher"}}`} {
-				t.Run(fmt.Sprintf("passthrough=%t/%s/output=%t", passthrough, terminal, output != ""), func(t *testing.T) {
+			for _, tc := range []struct {
+				name       string
+				output     string
+				shouldFail bool
+			}{
+				{name: "no_output", output: "", shouldFail: true},
+				{name: "opaque_reasoning", output: `{"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"fixture-cipher"}}`, shouldFail: true},
+				{name: "text_delta", output: `{"type":"response.output_text.delta","delta":"generated"}`, shouldFail: false},
+				{name: "compaction_encrypted", output: `{"type":"response.output_item.done","item":{"type":"compaction","encrypted_content":"fixture-cipher"}}`, shouldFail: false},
+			} {
+				t.Run(fmt.Sprintf("passthrough=%t/%s/%s", passthrough, terminal, tc.name), func(t *testing.T) {
 					rejection := `{"type":"error","error":{"type":"websocket_connection_error","code":1012,"message":"The upstream WebSocket closed before the response completed (code 1012)."}}`
 					if terminal == "response.failed" {
 						rejection = `{"type":"response.failed","response":{"error":{"type":"websocket_connection_error","code":"1012","message":"The upstream WebSocket closed before the response completed (code 1012)."}}}`
 					}
 					payload := "data: {\"type\":\"response.created\"}\n\n"
-					if output != "" {
-						payload += "data: " + output + "\n\n"
+					if tc.output != "" {
+						payload += "data: " + tc.output + "\n\n"
 					}
 					payload += "data: " + rejection + "\n\n"
 					c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -40,7 +49,7 @@ func TestOpenAIWebSocketRestartSSEBeforeOutput(t *testing.T) {
 						_, err = svc.handleStreamingResponse(c.Request.Context(), resp, c, account, time.Now(), "model", "model")
 					}
 					var failure *UpstreamFailoverError
-					if output == "" {
+					if tc.shouldFail {
 						require.ErrorAs(t, err, &failure)
 						require.Equal(t, 502, failure.StatusCode)
 						require.True(t, OpenAIDefaultFailureCanRetry(account, failure))
@@ -49,8 +58,8 @@ func TestOpenAIWebSocketRestartSSEBeforeOutput(t *testing.T) {
 						require.Error(t, err)
 						require.NotErrorAs(t, err, &failure)
 						boundary := openAIStreamFirstOutputBoundary(c)
-						require.Equal(t, strings.Contains(output, "encrypted_content"), boundary.HasEncryptedContent)
-						require.Equal(t, !strings.Contains(output, "encrypted_content"), boundary.HasVisibleContent)
+						require.Equal(t, strings.Contains(tc.output, "encrypted_content"), boundary.HasEncryptedContent)
+						require.Equal(t, !strings.Contains(tc.output, "encrypted_content"), boundary.HasVisibleContent)
 					}
 				})
 			}

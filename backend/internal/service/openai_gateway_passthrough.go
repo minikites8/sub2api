@@ -1356,12 +1356,20 @@ func openAIStreamEventHasEmptyOutput(payload []byte, eventType string) bool {
 	case "response.reasoning_summary_part.done":
 		return !openAIStreamAddedEventStartsClientOutput(payload, "response.reasoning_summary_part.added")
 	case "response.output_item.done":
-		if gjson.GetBytes(payload, "item.encrypted_content").String() != "" {
-			return false
-		}
-		switch gjson.GetBytes(payload, "item.type").String() {
-		case "message", "reasoning":
-			return !openAIStreamItemHasVisibleOutput(gjson.GetBytes(payload, "item")) &&
+		item := gjson.GetBytes(payload, "item")
+		switch strings.TrimSpace(item.Get("type").String()) {
+		case "message":
+			if item.Get("encrypted_content").String() != "" {
+				return false
+			}
+			return !openAIStreamItemHasVisibleOutput(item) &&
+				!openAIStreamAddedEventStartsClientOutput(payload, "response.output_item.added")
+		case "reasoning":
+			// Opaque reasoning items carry encrypted_content without client-visible
+			// output. Keep them staged until visible output or a terminal event
+			// arrives so a mid-stream failure before any visible output can still
+			// fail over to another upstream account.
+			return !openAIStreamItemHasVisibleOutput(item) &&
 				!openAIStreamAddedEventStartsClientOutput(payload, "response.output_item.added")
 		}
 	}

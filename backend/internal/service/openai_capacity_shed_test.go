@@ -265,6 +265,7 @@ func TestOpenAIStreamEmptyContentBeforeFailureCanFailOver(t *testing.T) {
 		`{"type":"response.refusal.done","refusal":""}`,
 		`{"type":"response.content_part.done","part":{"type":"output_text","text":""}}`,
 		`{"type":"response.reasoning_summary_part.done","part":{"type":"summary_text","text":""}}`,
+		`{"type":"response.output_item.done","item":{"type":"reasoning","summary":[],"encrypted_content":"ciphertext"}}`,
 	} {
 		for _, passthrough := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/passthrough=%t", payload, passthrough), func(t *testing.T) {
@@ -302,7 +303,8 @@ func TestOpenAIStreamReplayBoundaryPreservesContentAndToolCompletion(t *testing.
 		`{"type":"response.function_call_arguments.done","arguments":""}`,
 		`{"type":"response.custom_tool_call_input.done","input":""}`,
 		`{"type":"response.output_item.done","item":{"type":"function_call","arguments":""}}`,
-		`{"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"ciphertext"}}`,
+		`{"type":"response.output_item.done","item":{"type":"compaction","encrypted_content":"ciphertext"}}`,
+		`{"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"ciphertext","summary":[{"type":"summary_text","text":"thinking"}]}}`,
 		`{"type":"response.output_text.delta","delta":null}`,
 		`{"type":"response.output_text.delta"}`,
 		`{"type":"response.output_text.delta","delta":{}}`,

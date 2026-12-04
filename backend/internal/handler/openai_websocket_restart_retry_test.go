@@ -16,7 +16,7 @@ import (
 
 func TestOpenAIWebSocketRestartRetriesBeforeOutput(t *testing.T) {
 	for _, terminal := range []string{"error", "response.failed"} {
-		for _, content := range []string{"none", "empty_reasoning", "encrypted_reasoning"} {
+		for _, content := range []string{"none", "empty_reasoning", "encrypted_reasoning", "encrypted_compaction"} {
 			t.Run(terminal+"/"+content, func(t *testing.T) {
 				accounts := make([]service.Account, 0, 2)
 				for _, id := range []int64{801, 802} {
@@ -29,8 +29,11 @@ func TestOpenAIWebSocketRestartRetriesBeforeOutput(t *testing.T) {
 					wire := "data: {\"type\":\"response.created\"}\n\n"
 					if content != "none" {
 						item := `{"type":"reasoning","summary":[]}`
-						if content == "encrypted_reasoning" {
+						switch content {
+						case "encrypted_reasoning":
 							item = `{"type":"reasoning","summary":[],"encrypted_content":"fixture-cipher"}`
+						case "encrypted_compaction":
+							item = `{"type":"compaction","encrypted_content":"fixture-cipher"}`
 						}
 						wire += "data: {\"type\":\"response.output_item.done\",\"item\":" + item + "}\n\n"
 					}
@@ -47,7 +50,7 @@ func TestOpenAIWebSocketRestartRetriesBeforeOutput(t *testing.T) {
 				req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-5.2","input":"hello","stream":true}`))
 				req.Header.Set("Content-Type", "application/json")
 				router.ServeHTTP(rec, req)
-				if content == "encrypted_reasoning" {
+				if content == "encrypted_compaction" {
 					require.Equal(t, []int64{801}, upstream.calls())
 					require.Contains(t, rec.Body.String(), "fixture-cipher")
 					return
@@ -55,6 +58,7 @@ func TestOpenAIWebSocketRestartRetriesBeforeOutput(t *testing.T) {
 				require.Equal(t, []int64{801, 801, 802, 802}, upstream.calls(), rec.Body.String())
 				require.Equal(t, http.StatusOK, rec.Code)
 				require.Contains(t, rec.Body.String(), "done")
+				require.NotContains(t, rec.Body.String(), "fixture-cipher")
 				require.NotContains(t, rec.Body.String(), "1012")
 			})
 		}
