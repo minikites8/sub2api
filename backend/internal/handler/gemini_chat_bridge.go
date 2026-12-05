@@ -66,7 +66,7 @@ func ServeGeminiViaChatCompletions(c *gin.Context, chat gin.HandlerFunc) {
 		googleError(c, http.StatusBadRequest, "API key group platform is not supported for /v1beta/models")
 		return
 	}
-	modelName, action, err := parseGeminiModelAction(strings.TrimPrefix(c.Param("modelAction"), "/"))
+	modelName, action, err := parseGeminiModelAction(geminiModelActionParam(c))
 	if err != nil {
 		googleError(c, http.StatusNotFound, err.Error())
 		return

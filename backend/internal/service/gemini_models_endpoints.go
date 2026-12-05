@@ -237,7 +237,11 @@ func (s *GeminiMessagesCompatService) forwardGeminiModelsGET(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
-	fullURL := strings.TrimRight(normalizedBaseURL, "/") + sanitizedPath
+	trimmedBase := trimGeminiV1BetaBaseSuffix(normalizedBaseURL)
+	if trimmedBase == "" {
+		return nil, errors.New("gemini base url is required")
+	}
+	fullURL := trimmedBase + sanitizedPath
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
 	if err != nil {
@@ -245,7 +249,7 @@ func (s *GeminiMessagesCompatService) forwardGeminiModelsGET(ctx context.Context
 	}
 
 	switch account.Type {
-	case AccountTypeAPIKey:
+	case AccountTypeAPIKey, AccountTypeUpstream:
 		apiKey := strings.TrimSpace(account.GetCredential("api_key"))
 		if apiKey == "" {
 			return nil, errors.New("gemini api_key not configured")

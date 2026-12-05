@@ -141,7 +141,7 @@ func IsGeminiExplicitCacheAccountType(account *Account) bool {
 	if account == nil || account.Platform != PlatformGemini {
 		return false
 	}
-	return account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount
+	return account.Type == AccountTypeAPIKey || account.Type == AccountTypeUpstream || account.Type == AccountTypeServiceAccount
 }
 
 // IsGeminiExplicitCacheAccount 判断完整账号是否支持显式缓存：官方地址的 AI Studio API Key 账号、
@@ -170,7 +170,7 @@ const (
 // GeminiExplicitCacheUpstreamEnabled 判断 API Key 账号是否声明其上游实现了显式缓存接口，
 // 并保证缓存只在创建它的上游账号上使用（本系统同版本网关）。
 func (a *Account) GeminiExplicitCacheUpstreamEnabled() bool {
-	if a == nil || a.Type != AccountTypeAPIKey || a.Credentials == nil {
+	if a == nil || (a.Type != AccountTypeAPIKey && a.Type != AccountTypeUpstream) || a.Credentials == nil {
 		return false
 	}
 	enabled, _ := a.Credentials[GeminiExplicitCacheUpstreamCredentialKey].(bool)
@@ -931,7 +931,7 @@ func (s *GeminiCachedContentService) boundAccount(ctx context.Context, record *G
 // GeminiCachedContentUpstreamModelResource 返回创建缓存时发往上游的模型资源名。
 func GeminiCachedContentUpstreamModelResource(account *Account, mappedModel string) (string, error) {
 	switch account.Type {
-	case AccountTypeAPIKey:
+	case AccountTypeAPIKey, AccountTypeUpstream:
 		return "models/" + mappedModel, nil
 	case AccountTypeServiceAccount:
 		projectID := strings.TrimSpace(account.VertexProjectID())
@@ -1058,7 +1058,7 @@ func (s *GeminiCachedContentService) doUpstream(ctx context.Context, account *Ac
 		req.Header.Set("Content-Type", "application/json")
 	}
 	switch account.Type {
-	case AccountTypeAPIKey:
+	case AccountTypeAPIKey, AccountTypeUpstream:
 		apiKey := strings.TrimSpace(account.GetCredential("api_key"))
 		if apiKey == "" {
 			return nil, geminiCachedContentNotSent(errors.New("gemini api_key not configured"))
@@ -1101,7 +1101,7 @@ func (s *GeminiCachedContentService) doUpstream(ctx context.Context, account *Ac
 
 // apiBase 返回 API Key 账号经地址校验后的上游根地址；Vertex 账号返回空串（地址由区域决定）。
 func (s *GeminiCachedContentService) apiBase(account *Account) (string, error) {
-	if account.Type != AccountTypeAPIKey {
+	if account.Type != AccountTypeAPIKey && account.Type != AccountTypeUpstream {
 		return "", nil
 	}
 	if s.compat == nil {
@@ -1132,8 +1132,8 @@ func parseGeminiCachedContentUpstream(body []byte) (*GeminiCachedContentUpstream
 
 func geminiCachedContentCollectionURL(account *Account, base, mappedModel string) (string, error) {
 	switch account.Type {
-	case AccountTypeAPIKey:
-		base = strings.TrimRight(strings.TrimSpace(base), "/")
+	case AccountTypeAPIKey, AccountTypeUpstream:
+		base = trimGeminiV1BetaBaseSuffix(base)
 		if base == "" {
 			return "", errors.New("gemini base url is required")
 		}
@@ -1159,11 +1159,11 @@ func geminiCachedContentCollectionURL(account *Account, base, mappedModel string
 
 func geminiCachedContentResourceURL(account *Account, base, upstreamName string) (string, error) {
 	switch account.Type {
-	case AccountTypeAPIKey:
+	case AccountTypeAPIKey, AccountTypeUpstream:
 		if !geminiCachedContentAIStudioName.MatchString(upstreamName) {
 			return "", fmt.Errorf("invalid upstream cached content name: %s", upstreamName)
 		}
-		base = strings.TrimRight(strings.TrimSpace(base), "/")
+		base = trimGeminiV1BetaBaseSuffix(base)
 		if base == "" {
 			return "", errors.New("gemini base url is required")
 		}

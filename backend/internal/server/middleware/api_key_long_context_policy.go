@@ -49,7 +49,7 @@ func apiKeyLongContextRequest(c *gin.Context) bool {
 		return false
 	}
 	if strings.Contains(path, "/models/") {
-		action := strings.TrimPrefix(c.Param("modelAction"), "/")
+		action := geminiModelActionParamFromContext(c)
 		return strings.HasSuffix(action, ":generateContent") || strings.HasSuffix(action, ":streamGenerateContent")
 	}
 	return service.IsAPIKeyModelPolicyPath(path) || strings.HasSuffix(path, "/systemone") || strings.HasSuffix(path, "/cachedContents")
@@ -61,7 +61,7 @@ func rejectAPIKeyLongContext(c *gin.Context, err error) {
 	code := service.APIKeyContextLengthExceededCode
 	message := service.APIKeyContextLengthExceededMessage
 	path := c.Request.URL.Path
-	if strings.HasPrefix(path, "/v1beta/") || strings.HasPrefix(path, "/antigravity/v1beta/") {
+	if strings.HasPrefix(path, "/v1beta/") || strings.HasPrefix(path, "/antigravity/v1beta/") || isGoogleV1ModelActionRequest(c) {
 		GoogleErrorWriter(c, http.StatusBadRequest, message)
 	} else if strings.HasSuffix(path, "/messages") {
 		c.JSON(http.StatusBadRequest, gin.H{"type": "error", "error": gin.H{"type": "invalid_request_error", "message": message, "code": code}})

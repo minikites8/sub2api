@@ -27,7 +27,19 @@ var streamOnlyJSONRoutes = map[string]bool{
 // streamOnlyGeminiRoutes 是 Gemini 原生入口：流式与否由 URL 里的动作决定。
 var streamOnlyGeminiRoutes = map[string]bool{
 	"/v1beta/models/*modelAction":             true,
+	"/v1beta/v1beta/models/*modelAction":      true,
 	"/antigravity/v1beta/models/*modelAction": true,
+	"/v1/models/:model":                       true,
+}
+
+func geminiModelActionParamFromContext(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	if action := strings.TrimPrefix(strings.TrimSpace(c.Param("modelAction")), "/"); action != "" {
+		return action
+	}
+	return strings.TrimPrefix(strings.TrimSpace(c.Param("model")), "/")
 }
 
 const (
@@ -71,7 +83,7 @@ func GroupStreamOnly() gin.HandlerFunc {
 				return
 			}
 		case streamOnlyGeminiRoutes[route]:
-			_, action, parsed := gemini.ParseModelAction(strings.TrimPrefix(c.Param("modelAction"), "/"))
+			_, action, parsed := gemini.ParseModelAction(geminiModelActionParamFromContext(c))
 			if parsed && action == gemini.ActionGenerateContent {
 				rejectNonStreamRequest(c, route)
 				return

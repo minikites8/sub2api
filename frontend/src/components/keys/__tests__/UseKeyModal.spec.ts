@@ -1158,4 +1158,67 @@ describe('UseKeyModal', () => {
       }
     }
   )
+
+  it('normalizes Gemini CLI base URL without /v1 and defaults to gemini-3-flash', async () => {
+    const geminiWrapper = mount(UseKeyModal, {
+      props: {
+        show: true,
+        apiKey: 'sk-gemini-test',
+        baseUrl: 'https://example.com/v1',
+        platform: 'gemini'
+      },
+      global: {
+        stubs: {
+          BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+          Icon: { template: '<span />' }
+        }
+      }
+    })
+
+    const geminiCode = geminiWrapper.findAll('pre code').map((code) => code.text()).join('\n')
+    expect(geminiCode).toContain('export GOOGLE_GEMINI_BASE_URL="https://example.com"')
+    expect(geminiCode).not.toContain('https://example.com/v1')
+    expect(geminiCode).toContain('export GEMINI_MODEL="gemini-3-flash"')
+
+    const opencodeTab = geminiWrapper.findAll('button').find((button) =>
+      button.text().includes('keys.useKeyModal.cliTabs.opencode')
+    )
+    expect(opencodeTab).toBeDefined()
+    await opencodeTab!.trigger('click')
+    await nextTick()
+
+    const parsedOpenCode = JSON.parse(geminiWrapper.find('pre code').text())
+    expect(parsedOpenCode.provider.gemini.options.baseURL).toBe('https://example.com/v1beta')
+    expect(parsedOpenCode.provider.gemini.models['gemini-3-flash']).toBeDefined()
+
+    const antigravityWrapper = mount(UseKeyModal, {
+      props: {
+        show: true,
+        apiKey: 'sk-ag-test',
+        baseUrl: 'https://example.com/v1',
+        platform: 'antigravity'
+      },
+      global: {
+        stubs: {
+          BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+          Icon: { template: '<span />' }
+        }
+      }
+    })
+
+    const agClaudeCode = antigravityWrapper.findAll('pre code').map((code) => code.text()).join('\n')
+    expect(agClaudeCode).toContain('ANTHROPIC_BASE_URL="https://example.com/antigravity"')
+    expect(agClaudeCode).not.toContain('https://example.com/v1/antigravity')
+
+    const agGeminiTab = antigravityWrapper.findAll('button').find((button) =>
+      button.text().includes('keys.useKeyModal.cliTabs.geminiCli')
+    )
+    expect(agGeminiTab).toBeDefined()
+    await agGeminiTab!.trigger('click')
+    await nextTick()
+
+    const agGeminiCode = antigravityWrapper.findAll('pre code').map((code) => code.text()).join('\n')
+    expect(agGeminiCode).toContain('export GOOGLE_GEMINI_BASE_URL="https://example.com/antigravity"')
+    expect(agGeminiCode).toContain('export GEMINI_MODEL="gemini-3-flash"')
+  })
 })

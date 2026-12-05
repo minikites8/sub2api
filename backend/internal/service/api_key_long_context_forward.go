@@ -101,6 +101,9 @@ func apiKeyLongContextForwardApplies(c *gin.Context) bool {
 	}
 	if strings.Contains(path, "/models/") {
 		action := strings.TrimPrefix(c.Param("modelAction"), "/")
+		if action == "" {
+			action = strings.TrimPrefix(c.Param("model"), "/")
+		}
 		return strings.HasSuffix(action, ":generateContent") || strings.HasSuffix(action, ":streamGenerateContent")
 	}
 	return IsAPIKeyModelPolicyPath(path) || strings.HasSuffix(path, "/systemone") || strings.HasSuffix(path, "/cachedContents")
@@ -113,7 +116,8 @@ func writeAPIKeyLongContextForwardError(c *gin.Context, err error) {
 	path := c.Request.URL.Path
 	var payload gin.H
 	event := ""
-	if strings.HasPrefix(path, "/v1beta/") || strings.HasPrefix(path, "/antigravity/v1beta/") {
+	if strings.HasPrefix(path, "/v1beta/") || strings.HasPrefix(path, "/antigravity/v1beta/") ||
+		(strings.HasPrefix(path, "/v1/models/") && strings.Contains(strings.TrimPrefix(path, "/v1/models/"), ":")) {
 		payload = gin.H{"error": gin.H{"code": http.StatusBadRequest, "message": message, "status": "INVALID_ARGUMENT"}}
 	} else if strings.HasSuffix(path, "/messages") {
 		event = "event: error\n"

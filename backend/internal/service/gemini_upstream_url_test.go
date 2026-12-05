@@ -20,6 +20,14 @@ func TestBuildGeminiAIStudioModelActionURL(t *testing.T) {
 	got, err = buildGeminiAIStudioModelActionURL(base, "gemini-2.5-pro", "countTokens", false)
 	require.NoError(t, err)
 	require.Equal(t, base+"/v1beta/models/gemini-2.5-pro:countTokens", got)
+
+	got, err = buildGeminiAIStudioModelActionURL(base+"/v1beta", "gemini-3-flash", "generateContent", false)
+	require.NoError(t, err)
+	require.Equal(t, base+"/v1beta/models/gemini-3-flash:generateContent", got)
+
+	got, err = buildGeminiAIStudioModelActionURL(base+"/gw/v1beta/", "gemini-3-flash", "streamGenerateContent", true)
+	require.NoError(t, err)
+	require.Equal(t, base+"/gw/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse", got)
 }
 
 // TestBuildGeminiAIStudioModelActionURLRejectsNonConformingModel 锁定不变式：

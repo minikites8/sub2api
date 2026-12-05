@@ -1876,3 +1876,70 @@ func (r *stubUserSubscriptionRepo) IncrementUsage(ctx context.Context, id int64,
 func (r *stubUserSubscriptionRepo) BatchUpdateExpiredStatus(ctx context.Context) (int64, error) {
 	return 0, errors.New("not implemented")
 }
+
+func TestAPIKeyAuthAllowsQueryKeyOnGoogleV1ModelActionOnly(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	groupID := int64(7)
+	validKey := &service.APIKey{
+		ID:      77,
+		UserID:  9,
+		Key:     "sk-google-v1-test",
+		Status:  service.StatusActive,
+		GroupID: &groupID,
+		Group: &service.Group{
+			ID:       groupID,
+			Platform: service.PlatformGemini,
+			Status:   service.StatusActive,
+		},
+		User: &service.User{
+			ID:          9,
+			Role:        service.RoleUser,
+			Status:      service.StatusActive,
+			Balance:     10,
+			Concurrency: 2,
+		},
+	}
+	repo := &stubApiKeyRepo{
+		getByKey: func(_ context.Context, key string) (*service.APIKey, error) {
+			if key == validKey.Key {
+				return validKey, nil
+			}
+			return nil, service.ErrAPIKeyNotFound
+		},
+	}
+	cfg := &config.Config{RunMode: config.RunModeSimple}
+	apiKeyService := service.NewAPIKeyService(repo, nil, nil, nil, nil, nil, cfg)
+
+	router := gin.New()
+	router.Use(gin.HandlerFunc(NewAPIKeyAuthMiddleware(apiKeyService, nil, cfg)))
+	router.POST("/v1/models/:model", func(c *gin.Context) { c.Status(http.StatusOK) })
+	router.GET("/v1/models", func(c *gin.Context) { c.Status(http.StatusOK) })
+	router.POST("/v1/chat/completions", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	for _, tc := range []struct {
+		method     string
+		path       string
+		wantStatus int
+		wantBody   string
+	}{
+		{http.MethodPost, "/v1/models/gemini-3-flash:generateContent?key=" + validKey.Key, http.StatusOK, ""},
+		{http.MethodGet, "/v1/models?key=" + validKey.Key, http.StatusBadRequest, "api_key_in_query_deprecated"},
+		{http.MethodPost, "/v1/chat/completions?key=" + validKey.Key, http.StatusBadRequest, "api_key_in_query_deprecated"},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		router.ServeHTTP(w, req)
+		require.Equal(t, tc.wantStatus, w.Code, "%s %s body=%s", tc.method, tc.path, w.Body.String())
+		if tc.wantBody != "" {
+			require.Contains(t, w.Body.String(), tc.wantBody)
+		}
+	}
+
+	googleRouter := gin.New()
+	googleRouter.Use(APIKeyAuthGoogle(apiKeyService, cfg))
+	googleRouter.POST("/v1beta/v1beta/models/*modelAction", func(c *gin.Context) { c.Status(http.StatusOK) })
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1beta/v1beta/models/gemini-3-flash:generateContent?key="+validKey.Key, nil)
+	googleRouter.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+}

@@ -117,7 +117,8 @@ func NormalizeInboundEndpoint(path string) string {
 		return EndpointResponsesCompact
 	case strings.Contains(path, EndpointResponses) || isResponsesRootAliasPath(path):
 		return EndpointResponses
-	case strings.Contains(path, EndpointGeminiModels):
+	case strings.Contains(path, EndpointGeminiModels) ||
+		(strings.HasPrefix(path, "/v1/models/") && strings.Contains(strings.TrimPrefix(path, "/v1/models/"), ":")):
 		return EndpointGeminiModels
 	case strings.Contains(path, EndpointGeminiCachedContents):
 		return EndpointGeminiCachedContents

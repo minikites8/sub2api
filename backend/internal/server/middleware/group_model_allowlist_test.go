@@ -534,3 +534,35 @@ func TestGroupModelAllowlistDuplicateIdenticalModelsAllowed(t *testing.T) {
 		t.Fatalf("expected handler to run once, got %v", *calls)
 	}
 }
+
+func TestGroupModelAllowlistGeminiV1AndDoubleV1BetaPaths(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(ContextKeyAPIKey), allowlistAPIKey(true, "gemini-2.5-pro", "vendor:custom"))
+		c.Next()
+	})
+	router.Use(GroupModelAllowlist())
+	okHandler := func(c *gin.Context) { c.Status(http.StatusOK) }
+	router.POST("/v1/models/:model", okHandler)
+	router.GET("/v1/models/:model", okHandler)
+	router.POST("/v1beta/v1beta/models/*modelAction", okHandler)
+
+	if w := doJSON(t, router, http.MethodPost, "/v1/models/gemini-2.5-pro:generateContent", `{}`); w.Code != http.StatusOK {
+		t.Fatalf("allowed v1 Gemini model should pass, got %d: %s", w.Code, w.Body.String())
+	}
+	w := doJSON(t, router, http.MethodPost, "/v1/models/gemini-2.5-flash:generateContent", `{}`)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"NOT_FOUND"`) {
+		t.Fatalf("disallowed v1 Gemini model should return Google 404, got %d: %s", w.Code, w.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/models/vendor:custom", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/models/:model with colon in model id should pass, got %d: %s", rec.Code, rec.Body.String())
+	}
+	w = doJSON(t, router, http.MethodPost, "/v1beta/v1beta/models/gemini-2.5-flash:generateContent", `{}`)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"NOT_FOUND"`) {
+		t.Fatalf("disallowed double v1beta Gemini model should return Google 404, got %d: %s", w.Code, w.Body.String())
+	}
+}

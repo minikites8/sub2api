@@ -56,7 +56,8 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 
 		queryKey := strings.TrimSpace(c.Query("key"))
 		queryApiKey := strings.TrimSpace(c.Query("api_key"))
-		if queryKey != "" || queryApiKey != "" {
+		allowV1GoogleQueryKey := isGoogleV1ModelActionRequest(c)
+		if queryApiKey != "" || (queryKey != "" && !allowV1GoogleQueryKey) {
 			MarkIngressRejected(c, IngressRejectQueryAPIKeyDeprecated)
 			AbortWithError(c, 400, "api_key_in_query_deprecated", "API key in query parameter is deprecated. Please use Authorization header instead.")
 			return
@@ -90,6 +91,18 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		// 如果x-api-key header中没有，尝试从x-goog-api-key header中提取（Gemini CLI兼容）
 		if apiKeyString == "" {
 			apiKeyString = c.GetHeader("x-goog-api-key")
+		}
+		// Google v1 兼容端点 POST /v1/models/{model}:{action} 同样允许 ?key= 回退
+		if apiKeyString == "" && allowV1GoogleQueryKey && queryKey != "" {
+			if len(queryKey) > service.MaxAPIKeyCredentialBytes {
+				if rejectAnonymousCredentialFailure(c, apiKeyService, "malformed", false) {
+					return
+				}
+				MarkIngressRejected(c, IngressRejectInvalidAPIKey)
+				AbortWithError(c, http.StatusUnauthorized, "INVALID_API_KEY", "Invalid API key")
+				return
+			}
+			apiKeyString = queryKey
 		}
 
 		// 如果所有header都没有API key
@@ -357,6 +370,15 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		nextWithAPIKeyAdmissionOwner(c, apiKeyService, apiKeyString, ip.GetSecurityClientIP(c, cfg.TrustForwardedIPForAPIKeyACL()), apiKey, false)
 	}
 	return authenticate
+}
+
+func isGoogleV1ModelActionRequest(c *gin.Context) bool {
+	if c == nil || c.Request == nil || c.Request.Method != http.MethodPost || c.Request.URL == nil {
+		return false
+	}
+	path := c.Request.URL.Path
+	rest, ok := strings.CutPrefix(path, "/v1/models/")
+	return ok && strings.Contains(rest, ":")
 }
 
 func apiKeyHeadersTooLarge(c *gin.Context) bool {

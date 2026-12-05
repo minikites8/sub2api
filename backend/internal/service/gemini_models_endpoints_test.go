@@ -206,3 +206,18 @@ func TestForwardListModels_ResponseOverReadLimitFails(t *testing.T) {
 	_, err := svc.ForwardListModels(context.Background(), account)
 	require.ErrorContains(t, err, "exceeds 16 bytes")
 }
+
+func TestForwardListModels_UpstreamAccountAndV1BetaBaseURL(t *testing.T) {
+	upstream := &httpUpstreamRecorder{resp: vertexModelsJSONResponse(http.StatusOK, `{"models":[{"name":"models/gemini-3-flash"}]}`)}
+	svc := newGeminiModelsEndpointsTestService(nil, upstream)
+	account := &Account{ID: 262, Platform: PlatformGemini, Type: AccountTypeUpstream, Credentials: map[string]any{
+		"api_key":  "sk-upstream",
+		"base_url": "https://relay.example.com/v1beta/",
+	}}
+
+	res, err := svc.ForwardListModels(context.Background(), account)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	require.Equal(t, "https://relay.example.com/v1beta/models", upstream.lastReq.URL.String())
+	require.Equal(t, "sk-upstream", upstream.lastReq.Header.Get("x-goog-api-key"))
+}

@@ -157,7 +157,7 @@ func selectAPIKeyRequestGroup(c *gin.Context, keys *service.APIKeyService, subsc
 			if streamOnlyJSONRoutes[c.FullPath()] && !jsonBodyRequestsStream(body) {
 				return false
 			}
-			if streamOnlyGeminiRoutes[c.FullPath()] && strings.HasSuffix(c.Param("modelAction"), ":generateContent") {
+			if streamOnlyGeminiRoutes[c.FullPath()] && strings.HasSuffix(geminiModelActionParamFromContext(c), ":generateContent") {
 				return false
 			}
 		}
@@ -251,7 +251,8 @@ func groupAllowsGooglePlatform(path string, group *service.Group) bool {
 	if strings.HasPrefix(path, "/antigravity/") {
 		return false
 	}
-	if path != "/v1beta/models" && !strings.HasPrefix(path, "/v1beta/models/") {
+	if path != "/v1beta/models" && !strings.HasPrefix(path, "/v1beta/models/") &&
+		path != "/v1beta/v1beta/models" && !strings.HasPrefix(path, "/v1beta/v1beta/models/") {
 		return false
 	}
 	return service.PlatformAcceptsGeminiInboundBridge(group.Platform)

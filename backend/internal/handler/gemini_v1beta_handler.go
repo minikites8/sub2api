@@ -44,10 +44,11 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 		h.writeBridgedGeminiModelList(c, apiKey)
 		return
 	}
-	// 检查平台：优先使用强制平台（/antigravity 路由），否则要求 gemini 分组（composite 分组允许路由到 antigravity）
+	// 检查平台：优先使用强制平台（/antigravity 路由），否则允许 gemini/antigravity 分组（composite 分组允许路由到 antigravity）
 	forcePlatform, hasForcePlatform := middleware.GetForcePlatformFromContext(c)
 	effectivePlatform := effectiveAPIKeyPlatform(c, apiKey)
 	if !hasForcePlatform && effectivePlatform != service.PlatformGemini &&
+		effectivePlatform != service.PlatformAntigravity &&
 		!servesCompositeAntigravityGemini(apiKey, effectivePlatform) {
 		googleError(c, http.StatusBadRequest, "API key group platform is not gemini")
 		return
@@ -69,7 +70,8 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 		return filtered
 	}
 
-	agModelIDs, err := h.geminiCompatService.AntigravityGeminiModelIDs(c.Request.Context(), apiKey.GroupID, forcePlatform != service.PlatformAntigravity)
+	isAntigravityOnly := forcePlatform == service.PlatformAntigravity || effectivePlatform == service.PlatformAntigravity
+	agModelIDs, err := h.geminiCompatService.AntigravityGeminiModelIDs(c.Request.Context(), apiKey.GroupID, !isAntigravityOnly)
 	if err != nil {
 		googleError(c, http.StatusServiceUnavailable, "Unable to list Antigravity models")
 		return
@@ -78,7 +80,7 @@ func (h *GatewayHandler) GeminiV1BetaListModels(c *gin.Context) {
 	for _, id := range agModelIDs {
 		agModels = append(agModels, gemini.FallbackModel(id))
 	}
-	if forcePlatform == service.PlatformAntigravity {
+	if isAntigravityOnly {
 		c.JSON(http.StatusOK, gemini.ModelsListResponse{Models: filterGeminiModels(agModels)})
 		return
 	}
@@ -263,10 +265,11 @@ func (h *GatewayHandler) GeminiV1BetaGetModel(c *gin.Context) {
 		h.writeBridgedGeminiModel(c, modelName)
 		return
 	}
-	// 检查平台：优先使用强制平台（/antigravity 路由），否则要求 gemini 分组（composite 分组允许路由到 antigravity）
+	// 检查平台：优先使用强制平台（/antigravity 路由），否则允许 gemini/antigravity 分组（composite 分组允许路由到 antigravity）
 	forcePlatform, hasForcePlatform := middleware.GetForcePlatformFromContext(c)
 	effectivePlatform := effectiveAPIKeyPlatform(c, apiKey)
 	if !hasForcePlatform && effectivePlatform != service.PlatformGemini &&
+		effectivePlatform != service.PlatformAntigravity &&
 		!servesCompositeAntigravityGemini(apiKey, effectivePlatform) {
 		googleError(c, http.StatusBadRequest, "API key group platform is not gemini")
 		return
@@ -285,7 +288,7 @@ func (h *GatewayHandler) GeminiV1BetaGetModel(c *gin.Context) {
 	if resolvedModel, ok := service.ResolvedUpstreamModelFromContext(c.Request.Context()); ok && strings.TrimSpace(resolvedModel) != "" {
 		modelName = strings.TrimSpace(resolvedModel)
 	}
-	if !hasForcePlatform && servesCompositeAntigravityGemini(apiKey, effectivePlatform) && !isAntigravityGeminiModel(modelName) {
+	if !hasForcePlatform && (effectivePlatform == service.PlatformAntigravity || servesCompositeAntigravityGemini(apiKey, effectivePlatform)) && !isAntigravityGeminiModel(modelName) {
 		googleError(c, http.StatusBadRequest, "API key group platform is not gemini")
 		return
 	}
@@ -363,17 +366,18 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		zap.Any("group_id", apiKey.GroupID),
 	)
 
-	// 检查平台：优先使用强制平台（/antigravity 路由，中间件已设置 request.Context），否则要求 gemini 分组（composite 分组允许路由到 antigravity）
+	// 检查平台：优先使用强制平台（/antigravity 路由，中间件已设置 request.Context），否则允许 gemini/antigravity 分组（composite 分组允许路由到 antigravity）
 	effectivePlatform := effectiveAPIKeyPlatform(c, apiKey)
 	if !middleware.HasForcePlatform(c) {
 		if effectivePlatform != service.PlatformGemini &&
+			effectivePlatform != service.PlatformAntigravity &&
 			!servesCompositeAntigravityGemini(apiKey, effectivePlatform) {
 			googleError(c, http.StatusBadRequest, "API key group platform is not gemini")
 			return
 		}
 	}
 
-	modelName, action, err := parseGeminiModelAction(strings.TrimPrefix(c.Param("modelAction"), "/"))
+	modelName, action, err := parseGeminiModelAction(geminiModelActionParam(c))
 	if err != nil {
 		googleError(c, http.StatusNotFound, err.Error())
 		return
@@ -388,7 +392,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 	if resolvedModel, ok := service.ResolvedUpstreamModelFromContext(c.Request.Context()); ok && strings.TrimSpace(resolvedModel) != "" {
 		modelName = strings.TrimSpace(resolvedModel)
 	}
-	if !middleware.HasForcePlatform(c) && servesCompositeAntigravityGemini(apiKey, effectivePlatform) && !isAntigravityGeminiModel(modelName) {
+	if !middleware.HasForcePlatform(c) && (effectivePlatform == service.PlatformAntigravity || servesCompositeAntigravityGemini(apiKey, effectivePlatform)) && !isAntigravityGeminiModel(modelName) {
 		googleError(c, http.StatusBadRequest, "API key group platform is not gemini")
 		return
 	}
@@ -791,7 +795,7 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 			requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 		}
 		sessionGroupID := derefGroupID(apiKey.GroupID)
-		if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
+		if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey && account.Type != service.AccountTypeUpstream {
 			result, err = h.antigravityGatewayService.ForwardGemini(
 				requestCtx,
 				c,
@@ -897,6 +901,16 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		)
 		return
 	}
+}
+
+func geminiModelActionParam(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	if v := strings.TrimPrefix(strings.TrimSpace(c.Param("modelAction")), "/"); v != "" {
+		return v
+	}
+	return strings.TrimPrefix(strings.TrimSpace(c.Param("model")), "/")
 }
 
 func parseGeminiModelAction(rest string) (model string, action string, err error) {

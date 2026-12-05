@@ -523,3 +523,47 @@ func TestCollectGeminiSSEObserved_SeesTerminalChunkEvenWhenAggregateDropsIt(t *t
 	require.NoError(t, err)
 	require.NotContains(t, string(aggregated), "PROHIBITED_CONTENT")
 }
+
+func TestGeminiForwardNative_UpstreamAccountV1BetaBaseURLAndSkipsEmptySSEChunk(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	sseBody := "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"OK\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":2,\"totalTokenCount\":7}}\n\ndata: {}\n\n"
+	upstream := &httpUpstreamRecorder{
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream; charset=utf-8"}},
+			Body:       io.NopCloser(strings.NewReader(sseBody)),
+		},
+	}
+	svc := &GeminiMessagesCompatService{
+		httpUpstream:     upstream,
+		cfg:              &config.Config{},
+		rateLimitService: NewRateLimitService(&errorPolicyRepoStub{}, nil, &config.Config{}, nil, nil),
+	}
+	account := &Account{
+		ID:       704,
+		Name:     "gemini-upstream-cpa",
+		Platform: PlatformGemini,
+		Type:     AccountTypeUpstream,
+		Credentials: map[string]any{
+			"api_key":  "sk-cpa-upstream",
+			"base_url": "https://cpa.example.com/v1beta/",
+		},
+	}
+
+	c, rec := newGeminiNativeTestContext(t)
+	result, err := svc.ForwardNative(context.Background(), c, account,
+		"gemini-4-neon", "streamGenerateContent", true, geminiSignalTestRequest())
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	require.NotNil(t, upstream.lastReq)
+	require.Equal(t, "https://cpa.example.com/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse", upstream.lastReq.URL.String())
+	require.Equal(t, "sk-cpa-upstream", upstream.lastReq.Header.Get("x-goog-api-key"))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"text":"OK"`)
+	require.NotContains(t, rec.Body.String(), "data: {}")
+	require.Equal(t, 5, result.Usage.InputTokens)
+	require.Equal(t, 2, result.Usage.OutputTokens)
+	require.Empty(t, GetOpsStreamErrors(c))
+}

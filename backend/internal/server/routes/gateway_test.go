@@ -466,3 +466,44 @@ func TestGatewayRoutesOpenAICountTokensPathIsRegistered(t *testing.T) {
 	router.ServeHTTP(w, req)
 	require.NotEqual(t, http.StatusNotFound, w.Code)
 }
+
+func TestGatewayRoutesGeminiCompatPathsAreRegistered(t *testing.T) {
+	router := newGatewayRoutesTestRouter(service.PlatformGemini)
+	registered := make(map[string]bool)
+	for _, route := range router.Routes() {
+		registered[route.Method+" "+route.Path] = true
+	}
+
+	for _, route := range []string{
+		"POST /v1/models/:model",
+		"GET /v1beta/v1beta/models",
+		"GET /v1beta/v1beta/models/:model",
+		"POST /v1beta/v1beta/models/*modelAction",
+	} {
+		require.True(t, registered[route], "%s should be registered", route)
+	}
+
+	for _, platform := range []string{service.PlatformGemini, service.PlatformAntigravity} {
+		r := newGatewayRoutesTestRouter(platform)
+		req := httptest.NewRequest(http.MethodPost, "/v1/models/gemini-3-flash:generateContent", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		// /v1 uses stub apiKeyAuth (without ContextKeyUser), so reaching GeminiV1BetaModels yields 500 "User context not found".
+		require.Equal(t, http.StatusInternalServerError, w.Code, "platform=%s path=/v1/models/... body=%s", platform, w.Body.String())
+		require.Contains(t, w.Body.String(), "User context not found", "platform=%s", platform)
+
+		for _, path := range []string{
+			"/v1beta/v1beta/models/gemini-3-flash:generateContent",
+			"/v1beta/models/models/gemini-3-flash:generateContent",
+		} {
+			v1betaReq := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+			v1betaReq.Header.Set("Content-Type", "application/json")
+			v1betaW := httptest.NewRecorder()
+			r.ServeHTTP(v1betaW, v1betaReq)
+			// /v1beta uses Google auth middleware; hitting 401 (never 404) proves the route is matched.
+			require.Equal(t, http.StatusUnauthorized, v1betaW.Code, "platform=%s path=%s body=%s", platform, path, v1betaW.Body.String())
+			require.Contains(t, v1betaW.Body.String(), "UNAUTHENTICATED", "platform=%s path=%s", platform, path)
+		}
+	}
+}

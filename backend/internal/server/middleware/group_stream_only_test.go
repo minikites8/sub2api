@@ -45,6 +45,7 @@ func newStreamOnlyRouter(group *service.Group, probe *streamOnlyProbe) *gin.Engi
 		"/v1/responses", "/responses", "/backend-api/codex/responses",
 		"/v1/messages/count_tokens", "/v1/responses/*subpath", "/v1/embeddings",
 		"/v1beta/models/*modelAction", "/antigravity/v1beta/models/*modelAction",
+		"/v1/models/:model", "/v1beta/v1beta/models/*modelAction",
 	} {
 		r.POST(path, handle)
 	}
@@ -154,7 +155,12 @@ func TestGroupStreamOnly_ErrorFollowsEntryProtocol(t *testing.T) {
 func TestGroupStreamOnly_GeminiDecidesByAction(t *testing.T) {
 	for path, allowed := range map[string]bool{
 		"/v1beta/models/gemini-2.5-pro:generateContent":                   false,
+		"/v1beta/models/models/gemini-2.5-pro:generateContent":            false,
 		"/v1beta/models/gemini-2.5-pro/generateContent":                   false,
+		"/v1/models/gemini-2.5-pro:generateContent":                       false,
+		"/v1/models/gemini-2.5-pro:streamGenerateContent":                 true,
+		"/v1beta/v1beta/models/gemini-2.5-pro:generateContent":            false,
+		"/v1beta/v1beta/models/gemini-2.5-pro:streamGenerateContent":      true,
 		"/antigravity/v1beta/models/gemini-2.5-pro:generateContent":       false,
 		"/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse":     true,
 		"/antigravity/v1beta/models/gemini-2.5-pro:streamGenerateContent": true,

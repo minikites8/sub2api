@@ -20,8 +20,18 @@ var geminiAIStudioActions = map[string]struct{}{
 // model 是客户端可控的（native 路由取自 URL 片段，compat 路由取自请求体的 model
 // 字段，之后可能再经渠道映射），因此必须先过路径片段护栏才能拼进 path，
 // 见 upstream_path_guard.go。新增 AI Studio 端点请一律走本函数。
+// trimGeminiV1BetaBaseSuffix 去掉 base URL 末尾多余的斜杠与单个 /v1beta 版本段，
+// 避免中转站 base_url 填成 https://relay.example.com/v1beta 时重复拼出 /v1beta/v1beta/...。
+func trimGeminiV1BetaBaseSuffix(baseURL string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if len(trimmed) >= len("/v1beta") && strings.EqualFold(trimmed[len(trimmed)-len("/v1beta"):], "/v1beta") {
+		trimmed = strings.TrimRight(trimmed[:len(trimmed)-len("/v1beta")], "/")
+	}
+	return trimmed
+}
+
 func buildGeminiAIStudioModelActionURL(baseURL, model, action string, stream bool) (string, error) {
-	trimmedBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	trimmedBase := trimGeminiV1BetaBaseSuffix(baseURL)
 	if trimmedBase == "" {
 		return "", errors.New("gemini base url is required")
 	}

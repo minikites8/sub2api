@@ -13,6 +13,9 @@ func TestParseModelAction(t *testing.T) {
 	}{
 		{in: "gemini-2.5-pro:generateContent", model: "gemini-2.5-pro", action: ActionGenerateContent, ok: true},
 		{in: " gemini-2.5-pro:streamGenerateContent ", model: "gemini-2.5-pro", action: ActionStreamGenerateContent, ok: true},
+		{in: "models/gemini-3-flash:generateContent", model: "gemini-3-flash", action: ActionGenerateContent, ok: true},
+		{in: "models/gemini-3-flash/countTokens", model: "gemini-3-flash", action: ActionCountTokens, ok: true},
+		{in: "models/:generateContent", ok: false},
 		{in: "gemini-2.5-pro/countTokens", model: "gemini-2.5-pro", action: ActionCountTokens, ok: true},
 		// 与 handler 一直以来的行为一致：取第一个冒号
 		{in: "a:b:generateContent", model: "a", action: "b:generateContent", ok: true},

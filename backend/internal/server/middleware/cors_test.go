@@ -110,6 +110,10 @@ func TestCORS_AllowedOrigin_HasAllowHeaders(t *testing.T) {
 			assert.Contains(t, w.Header().Get("Access-Control-Expose-Headers"), "Server-Timing")
 			assert.Contains(t, w.Header().Get("Access-Control-Expose-Headers"), "X-Client-Request-ID")
 			assert.Contains(t, w.Header().Get("Access-Control-Allow-Headers"), "Anthropic-Version")
+			assert.Contains(t, w.Header().Get("Access-Control-Allow-Headers"), "X-Goog-API-Key")
+			assert.Contains(t, w.Header().Get("Access-Control-Allow-Headers"), "X-Goog-Api-Client")
+			assert.Contains(t, w.Header().Get("Access-Control-Allow-Headers"), "X-Goog-User-Project")
+			assert.Contains(t, w.Header().Get("Access-Control-Allow-Headers"), "X-Gemini-API-Privileged-User-ID")
 			assert.Contains(t, w.Header().Get("Access-Control-Allow-Headers"), "X-Sub2API-Retry-Account")
 			assert.Contains(t, w.Header().Get("Access-Control-Allow-Headers"), "X-Sub2API-Max-Retries")
 			assert.Equal(t, "86400", w.Header().Get("Access-Control-Max-Age"),

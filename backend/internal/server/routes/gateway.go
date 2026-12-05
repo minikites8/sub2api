@@ -136,6 +136,14 @@ func RegisterGatewayRoutes(
 		}
 		h.Gateway.Models(c)
 	}
+	geminiModelsPostHandler := func(c *gin.Context) {
+		if handler.GeminiInboundUsesNativeUpstream(c) {
+			h.Gateway.GeminiV1BetaModels(c)
+			return
+		}
+		chat := handler.SelectGeminiChatCompletionsHandler(getGroupPlatform(c), h.OpenAIGateway, h.Gateway)
+		handler.ServeGeminiViaChatCompletions(c, chat)
+	}
 	isOpenAIOnlyEndpointGatewayPlatform := func(c *gin.Context) bool {
 		return getGroupPlatform(c) == service.PlatformOpenAI
 	}
@@ -295,6 +303,8 @@ func RegisterGatewayRoutes(
 		gateway.GET("/models", modelsHandler)
 		// Single-model discovery never selects the Codex client_version manifest.
 		gateway.GET("/models/:model", h.Gateway.Models)
+		// Google AI v1 兼容：POST /v1/models/{model}:{action}
+		gateway.POST("/models/:model", geminiModelsPostHandler)
 		gateway.GET("/usage", h.Gateway.Usage)
 		gateway.POST("/live", h.OpenAIGateway.Live)
 		gateway.GET("/live/:call_id", h.OpenAIGateway.LiveSideband)
@@ -451,14 +461,11 @@ func RegisterGatewayRoutes(
 		gemini.GET("/models/:model", h.Gateway.GeminiV1BetaGetModel)
 		// Gin treats ":" as a param marker, but Gemini uses "{model}:{action}" in the same segment.
 		// 非 Gemini 分组不打上游 /v1beta/models，而是转成 Chat Completions 后按账号实际协议转发。
-		gemini.POST("/models/*modelAction", func(c *gin.Context) {
-			if handler.GeminiInboundUsesNativeUpstream(c) {
-				h.Gateway.GeminiV1BetaModels(c)
-				return
-			}
-			chat := handler.SelectGeminiChatCompletionsHandler(getGroupPlatform(c), h.OpenAIGateway, h.Gateway)
-			handler.ServeGeminiViaChatCompletions(c, chat)
-		})
+		gemini.POST("/models/*modelAction", geminiModelsPostHandler)
+		// 兼容客户端把 base_url 配成 /v1beta 后又重复拼接 /v1beta/models/... 的请求
+		gemini.GET("/v1beta/models", h.Gateway.GeminiV1BetaListModels)
+		gemini.GET("/v1beta/models/:model", h.Gateway.GeminiV1BetaGetModel)
+		gemini.POST("/v1beta/models/*modelAction", geminiModelsPostHandler)
 		// 显式上下文缓存：网关自管资源 ID 与账号绑定，list/get 只读本地记录。
 		gemini.POST("/cachedContents", h.Gateway.GeminiCachedContentsCreate)
 		gemini.GET("/cachedContents", h.Gateway.GeminiCachedContentsList)
@@ -714,6 +721,9 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 		// 解析保持一致），避免顶层 model 别名与 session 模型不一致时改错对象。
 		routePath := c.FullPath()
 		model := requestmodel.FromBodyForRoute(routePath, c.GetHeader("Content-Type"), body)
+		if model == "" && routePath == "/v1/models/:model" {
+			model = compositeGeminiModelFromParams(c)
+		}
 		if model != "" {
 			decision, err := resolver.Resolve(c.Request.Context(), apiKey.Group.ID, model, compositeRouteEndpointForPath(c.Request.URL.Path))
 			if err != nil {
@@ -793,17 +803,24 @@ func compositeGeminiModelFromParams(c *gin.Context) string {
 	if c == nil {
 		return ""
 	}
-	if model := strings.TrimSpace(c.Param("model")); model != "" {
-		return model
+	if modelAction := strings.TrimPrefix(strings.TrimSpace(c.Param("modelAction")), "/"); modelAction != "" {
+		if idx := strings.LastIndex(modelAction, ":"); idx >= 0 {
+			modelAction = strings.TrimSpace(modelAction[:idx])
+		}
+		return strings.TrimPrefix(modelAction, "models/")
 	}
-	modelAction := strings.TrimPrefix(strings.TrimSpace(c.Param("modelAction")), "/")
-	if modelAction == "" {
-		return ""
+	if model := strings.TrimPrefix(strings.TrimSpace(c.Param("model")), "/"); model != "" {
+		if idx := strings.LastIndex(model, ":"); idx >= 0 {
+			model = strings.TrimSpace(model[:idx])
+		}
+		return strings.TrimPrefix(model, "models/")
 	}
-	if idx := strings.LastIndex(modelAction, ":"); idx >= 0 {
-		return strings.TrimSpace(modelAction[:idx])
-	}
-	return modelAction
+	return ""
+}
+
+func isGoogleV1ModelActionPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/v1/models/")
+	return ok && strings.Contains(rest, ":")
 }
 
 func compositeRouteEndpointForPath(path string) string {
@@ -823,7 +840,7 @@ func compositeRouteEndpointForPath(path string) string {
 		return service.CompositeRouteEndpointEmbeddings
 	case strings.Contains(path, "/images/"):
 		return service.CompositeRouteEndpointImages
-	case strings.Contains(path, "/v1beta/"):
+	case strings.Contains(path, "/v1beta/"), isGoogleV1ModelActionPath(path):
 		return service.CompositeRouteEndpointGemini
 	default:
 		return service.CompositeRouteEndpointAny

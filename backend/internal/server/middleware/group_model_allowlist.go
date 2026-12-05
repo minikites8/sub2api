@@ -171,21 +171,27 @@ func readAdmissionRequestBody(c *gin.Context) ([]byte, bool) {
 // `model` / `modelAction`（去掉 `:action` 后缀）。提取不到返回空串，
 // 由调用方决定是否继续读请求体或查询参数。
 func groupModelAllowlistModelFromParams(c *gin.Context) string {
-	if model := strings.TrimSpace(c.Param("model")); model != "" {
-		return model
-	}
 	if modelAction := strings.TrimSpace(c.Param("modelAction")); modelAction != "" {
 		modelAction = strings.TrimPrefix(modelAction, "/")
 		if idx := strings.LastIndex(modelAction, ":"); idx >= 0 {
-			return strings.TrimSpace(modelAction[:idx])
+			modelAction = strings.TrimSpace(modelAction[:idx])
 		}
-		return modelAction
+		return strings.TrimPrefix(modelAction, "models/")
+	}
+	if model := strings.TrimSpace(c.Param("model")); model != "" {
+		if c.Request != nil && c.Request.Method == http.MethodPost {
+			if idx := strings.LastIndex(model, ":"); idx >= 0 {
+				model = strings.TrimSpace(model[:idx])
+			}
+			return strings.TrimPrefix(model, "models/")
+		}
+		return model
 	}
 	return ""
 }
 
 // groupModelAllowlistErrorWriter 按入口协议选择错误格式：
-// Gemini 原生（/v1beta、/antigravity/v1beta）用 Google 格式；
+// Gemini 原生（/v1beta、/antigravity/v1beta 以及 Google v1 的 POST /v1/models/{model}:{action}）用 Google 格式；
 // Messages 入口（含根路径别名与 /antigravity/v1）用 Anthropic 格式；
 // 其余（OpenAI 兼容入口）用 OpenAI 格式。
 func groupModelAllowlistErrorWriter(c *gin.Context) GatewayErrorWriter {
@@ -194,7 +200,7 @@ func groupModelAllowlistErrorWriter(c *gin.Context) GatewayErrorWriter {
 		path = c.Request.URL.Path
 	}
 	switch {
-	case strings.HasPrefix(path, "/v1beta") || strings.HasPrefix(path, "/antigravity/v1beta"):
+	case strings.HasPrefix(path, "/v1beta") || strings.HasPrefix(path, "/antigravity/v1beta") || isGoogleV1ModelActionRequest(c):
 		return GoogleErrorWriter
 	case strings.Contains(path, "/messages"):
 		return AnthropicErrorWriter
