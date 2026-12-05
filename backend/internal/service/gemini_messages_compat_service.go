@@ -820,9 +820,10 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	// checkedPolicy 是循环内对当前 resp 的错误策略检查结果，未检查时为 nil。
 	var checkedPolicy *ErrorPolicyResult
 	signatureRetryStage := 0
+	thinkingRetryUsed := 0
 	maxAttempts := s.geminiMaxAttemptsPerAccount()
-	// 签名降级重发不占用同号重试次数：每进入一个降级阶段，循环上限随之顺延一次。
-	for attempt := 1; attempt <= maxAttempts+signatureRetryStage; attempt++ {
+	// 签名降级与思考档位回退重发不占用同号重试次数：每进入一次，循环上限随之顺延一次。
+	for attempt := 1; attempt <= maxAttempts+signatureRetryStage+thinkingRetryUsed; attempt++ {
 		checkedPolicy = nil
 		upstreamReq, idHeader, err := buildReq(ctx)
 		if err != nil {
@@ -921,6 +922,28 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 			break
 		}
 
+		// 临时兜底：第三方反重力代理（如 CPA）对不支持低/中思考档位的模型会返回 503
+		// "selected Antigravity model is unavailable"，剥离显式思考档位后立即重试一次。
+		if thinkingRetryUsed == 0 &&
+			(account.Type == AccountTypeAPIKey || account.Type == AccountTypeUpstream) &&
+			resp.StatusCode == http.StatusServiceUnavailable {
+			respBody := s.readUpstreamErrorBody(resp)
+			_ = resp.Body.Close()
+			if isGeminiThinkingTierUnavailableError(resp.StatusCode, respBody) {
+				if rewritten, changed := stripGeminiThinkingTierForFallback(geminiReq); changed {
+					thinkingRetryUsed = 1
+					geminiReq = rewritten
+					logger.LegacyPrintf("service.gemini_messages_compat", "Gemini account %d: upstream 503 selected Antigravity model is unavailable, retrying without thinking tier", account.ID)
+					continue
+				}
+			}
+			resp = &http.Response{
+				StatusCode: resp.StatusCode,
+				Header:     resp.Header.Clone(),
+				Body:       io.NopCloser(bytes.NewReader(respBody)),
+			}
+		}
+
 		// 错误策略优先：匹配则跳过重试直接处理。
 		checked, rebuilt := s.checkErrorPolicyInLoop(ctx, account, resp, mappedModel)
 		resp = rebuilt
@@ -945,7 +968,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 				// Apply account-scoped 429 handling early so concurrent requests avoid a rate-limited account.
 				s.handleGeminiUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 			}
-			retryAttempt := attempt - signatureRetryStage
+			retryAttempt := attempt - signatureRetryStage - thinkingRetryUsed
 			if retryAttempt < maxAttempts {
 				upstreamReqID := resp.Header.Get(requestIDHeader)
 				if upstreamReqID == "" {
@@ -1378,8 +1401,9 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	var resp *http.Response
 	// checkedPolicy 是循环内对当前 resp 的错误策略检查结果，未检查时为 nil。
 	var checkedPolicy *ErrorPolicyResult
+	thinkingRetryUsed := 0
 	maxAttempts := s.geminiMaxAttemptsPerAccount()
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
+	for attempt := 1; attempt <= maxAttempts+thinkingRetryUsed; attempt++ {
 		checkedPolicy = nil
 		upstreamReq, idHeader, err := buildReq(ctx)
 		if err != nil {
@@ -1431,6 +1455,28 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			resp = rebuilt
 		}
 
+		// 临时兜底：第三方反重力代理（如 CPA）对不支持低/中思考档位的模型会返回 503
+		// "selected Antigravity model is unavailable"，剥离显式思考档位后立即重试一次。
+		if thinkingRetryUsed == 0 &&
+			(account.Type == AccountTypeAPIKey || account.Type == AccountTypeUpstream) &&
+			resp.StatusCode == http.StatusServiceUnavailable {
+			respBody := s.readUpstreamErrorBody(resp)
+			_ = resp.Body.Close()
+			if isGeminiThinkingTierUnavailableError(resp.StatusCode, respBody) {
+				if rewritten, changed := stripGeminiThinkingTierForFallback(body); changed {
+					thinkingRetryUsed = 1
+					body = rewritten
+					logger.LegacyPrintf("service.gemini_messages_compat", "Gemini account %d: upstream 503 selected Antigravity model is unavailable, retrying without thinking tier", account.ID)
+					continue
+				}
+			}
+			resp = &http.Response{
+				StatusCode: resp.StatusCode,
+				Header:     resp.Header.Clone(),
+				Body:       io.NopCloser(bytes.NewReader(respBody)),
+			}
+		}
+
 		// 错误策略优先：匹配则跳过重试直接处理。
 		checked, rebuilt := s.checkErrorPolicyInLoop(ctx, account, resp, mappedModel)
 		resp = rebuilt
@@ -1454,7 +1500,8 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			if resp.StatusCode == 429 {
 				s.handleGeminiUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 			}
-			if attempt < maxAttempts {
+			retryAttempt := attempt - thinkingRetryUsed
+			if retryAttempt < maxAttempts {
 				upstreamReqID := resp.Header.Get(requestIDHeader)
 				if upstreamReqID == "" {
 					upstreamReqID = resp.Header.Get("x-goog-request-id")
@@ -1482,8 +1529,8 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 					Detail:             upstreamDetail,
 				})
 
-				logger.LegacyPrintf("service.gemini_messages_compat", "Gemini account %d: upstream status %d, retry %d/%d", account.ID, resp.StatusCode, attempt, maxAttempts)
-				sleepGeminiBackoff(attempt)
+				logger.LegacyPrintf("service.gemini_messages_compat", "Gemini account %d: upstream status %d, retry %d/%d", account.ID, resp.StatusCode, retryAttempt, maxAttempts)
+				sleepGeminiBackoff(retryAttempt)
 				continue
 			}
 			if action == "countTokens" {

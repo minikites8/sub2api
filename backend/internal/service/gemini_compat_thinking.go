@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -214,6 +215,64 @@ func setGeminiThinkingField(body []byte, field string, value any) []byte {
 		return body
 	}
 	return updated
+}
+
+// isGeminiThinkingTierUnavailableError 识别第三方反重力代理（如 CPA）因所选思考档位
+// 对应的反重力模型变体不可用而返回的 503 错误。
+func isGeminiThinkingTierUnavailableError(statusCode int, respBody []byte) bool {
+	if statusCode != http.StatusServiceUnavailable {
+		return false
+	}
+	msg := strings.ToLower(strings.TrimSpace(extractUpstreamErrorMessage(respBody)))
+	if msg == "" {
+		msg = strings.ToLower(string(respBody))
+	}
+	return strings.Contains(msg, "selected antigravity model is unavailable")
+}
+
+// stripGeminiThinkingTierForFallback 删除 Gemini 请求体中显式指定的思考档位/预算字段
+// （thinkingLevel / thinkingBudget 及其 snake_case 写法），保留 includeThoughts 等其余配置，
+// 让上游回退到该模型的默认可用档位；若 thinkingConfig / generationConfig 变为空对象则一并清理。
+func stripGeminiThinkingTierForFallback(body []byte) ([]byte, bool) {
+	if len(body) == 0 {
+		return body, false
+	}
+	out := body
+	changed := false
+	for _, pair := range [][2]string{
+		{"generationConfig", "generationConfig.thinkingConfig"},
+		{"generation_config", "generation_config.thinking_config"},
+	} {
+		genPath, configPath := pair[0], pair[1]
+		if !gjson.GetBytes(out, configPath).Exists() {
+			continue
+		}
+		sectionChanged := false
+		for _, field := range []string{"thinkingLevel", "thinking_level", "thinkingBudget", "thinking_budget"} {
+			fieldPath := configPath + "." + field
+			if !gjson.GetBytes(out, fieldPath).Exists() {
+				continue
+			}
+			if next, err := sjson.DeleteBytes(out, fieldPath); err == nil {
+				out = next
+				changed = true
+				sectionChanged = true
+			}
+		}
+		if sectionChanged {
+			if remaining := gjson.GetBytes(out, configPath); remaining.Exists() && isEmptyJSONObject(json.RawMessage(remaining.Raw)) {
+				if next, err := sjson.DeleteBytes(out, configPath); err == nil {
+					out = next
+				}
+			}
+			if remaining := gjson.GetBytes(out, genPath); remaining.Exists() && isEmptyJSONObject(json.RawMessage(remaining.Raw)) {
+				if next, err := sjson.DeleteBytes(out, genPath); err == nil {
+					out = next
+				}
+			}
+		}
+	}
+	return out, changed
 }
 
 // isGeminiThoughtPart 判断响应 part 是否为思考摘要。

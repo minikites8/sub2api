@@ -127,8 +127,9 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 	var resp *http.Response
 	// checkedPolicy 是循环内对当前 resp 的错误策略检查结果，未检查时为 nil。
 	var checkedPolicy *ErrorPolicyResult
+	thinkingRetryUsed := 0
 	maxAttempts := s.geminiMaxAttemptsPerAccount()
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
+	for attempt := 1; attempt <= maxAttempts+thinkingRetryUsed; attempt++ {
 		upstreamReq, idHeader, err := buildReq(ctx)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -148,6 +149,35 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 		s.rateLimitService.observeQualityResponse(upstreamReq.Context(), account, resp, err)
 		if err != nil {
 			return nil, s.handleUpstreamTransportError(ctx, c, account, err)
+		}
+
+		// 临时兜底：第三方反重力代理（如 CPA）对不支持低/中思考档位的模型会返回 503
+		// "selected Antigravity model is unavailable"，剥离显式思考档位后立即重试一次。
+		if thinkingRetryUsed == 0 &&
+			(account.Type == AccountTypeAPIKey || account.Type == AccountTypeUpstream) &&
+			resp.StatusCode == http.StatusServiceUnavailable {
+			respBody := s.readUpstreamErrorBody(resp)
+			_ = resp.Body.Close()
+			if isGeminiThinkingTierUnavailableError(resp.StatusCode, respBody) {
+				if rewritten, changed := stripGeminiThinkingTierForFallback(geminiReq); changed {
+					thinkingRetryUsed = 1
+					geminiReq = rewritten
+					buildReq, requestIDHeader = s.buildGeminiChatCompletionsUpstreamRequestFunc(
+						account,
+						mappedModel,
+						geminiReq,
+						clientStream,
+						useUpstreamStream,
+					)
+					logger.LegacyPrintf("service.gemini_chat_completions", "Gemini account %d: upstream 503 selected Antigravity model is unavailable, retrying without thinking tier", account.ID)
+					continue
+				}
+			}
+			resp = &http.Response{
+				StatusCode: resp.StatusCode,
+				Header:     resp.Header.Clone(),
+				Body:       io.NopCloser(bytes.NewReader(respBody)),
+			}
 		}
 
 		checked, rebuilt := s.checkErrorPolicyInLoop(ctx, account, resp, mappedModel)
@@ -171,7 +201,8 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 			if resp.StatusCode == http.StatusTooManyRequests {
 				s.handleGeminiUpstreamError(ctx, account, resp.StatusCode, resp.Header, respBody)
 			}
-			if attempt < maxAttempts {
+			retryAttempt := attempt - thinkingRetryUsed
+			if retryAttempt < maxAttempts {
 				upstreamReqID := resp.Header.Get(requestIDHeader)
 				if upstreamReqID == "" {
 					upstreamReqID = resp.Header.Get("x-goog-request-id")
@@ -189,8 +220,8 @@ func (s *GeminiMessagesCompatService) forwardClaudeBodyAsChatCompletions(
 					Kind:               "retry",
 					Message:            upstreamMsg,
 				})
-				logger.LegacyPrintf("service.gemini_chat_completions", "Gemini account %d: upstream status %d, retry %d/%d", account.ID, resp.StatusCode, attempt, maxAttempts)
-				sleepGeminiBackoff(attempt)
+				logger.LegacyPrintf("service.gemini_chat_completions", "Gemini account %d: upstream status %d, retry %d/%d", account.ID, resp.StatusCode, retryAttempt, maxAttempts)
+				sleepGeminiBackoff(retryAttempt)
 				continue
 			}
 			resp = &http.Response{

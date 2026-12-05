@@ -365,3 +365,96 @@ func TestGeminiMessagesForward_SignatureRetryKeepsClientThinkingParams(t *testin
 	}
 	require.Equal(t, "low", optionalStringValue(result.ReasoningEffort))
 }
+
+func TestStripGeminiThinkingTierForFallback(t *testing.T) {
+	t.Run("strips thinkingLevel and empty containers", func(t *testing.T) {
+		in := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`)
+		out, changed := stripGeminiThinkingTierForFallback(in)
+		require.True(t, changed)
+		require.False(t, gjson.GetBytes(out, "generationConfig").Exists(), string(out))
+		require.Equal(t, "hi", gjson.GetBytes(out, "contents.0.parts.0.text").String())
+	})
+
+	t.Run("preserves includeThoughts and other generationConfig fields", func(t *testing.T) {
+		in := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":1024,"thinkingConfig":{"thinkingLevel":"MEDIUM","includeThoughts":true}}}`)
+		out, changed := stripGeminiThinkingTierForFallback(in)
+		require.True(t, changed)
+		require.False(t, gjson.GetBytes(out, "generationConfig.thinkingConfig.thinkingLevel").Exists())
+		require.True(t, gjson.GetBytes(out, "generationConfig.thinkingConfig.includeThoughts").Bool())
+		require.Equal(t, int64(1024), gjson.GetBytes(out, "generationConfig.maxOutputTokens").Int())
+	})
+
+	t.Run("strips snake_case thinking_level and thinking_budget", func(t *testing.T) {
+		in := []byte(`{"contents":[],"generation_config":{"thinking_config":{"thinking_level":"low","thinking_budget":1024}}}`)
+		out, changed := stripGeminiThinkingTierForFallback(in)
+		require.True(t, changed)
+		require.False(t, gjson.GetBytes(out, "generation_config").Exists(), string(out))
+	})
+
+	t.Run("no-op when no thinking tier present", func(t *testing.T) {
+		in := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+		out, changed := stripGeminiThinkingTierForFallback(in)
+		require.False(t, changed)
+		require.Equal(t, string(in), string(out))
+	})
+}
+
+func TestGeminiThinkingTierUnavailableFallback_AllEntryPoints(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const unavailable503 = `{"error":{"message":"selected Antigravity model is unavailable","type":"server_error","code":"internal_server_error"}}`
+	const okGeminiResp = `{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":1,"totalTokenCount":5}}`
+
+	t.Run("ForwardNative strips thinkingLevel and succeeds on retry", func(t *testing.T) {
+		upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{
+			{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(unavailable503))},
+			{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(okGeminiResp))},
+		}}
+		svc := &GeminiMessagesCompatService{httpUpstream: upstream, cfg: &config.Config{}}
+		body := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"}}}`)
+		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1beta/models/gemini-4-hydrogen:generateContent", body)
+
+		res, err := svc.ForwardNative(context.Background(), c, geminiCompatThinkingTestAccount(), "gemini-4-hydrogen", "generateContent", false, body)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Len(t, upstream.requestBodies, 2)
+		require.Equal(t, "LOW", gjson.GetBytes(upstream.requestBodies[0], "generationConfig.thinkingConfig.thinkingLevel").String())
+		require.False(t, gjson.GetBytes(upstream.requestBodies[1], "generationConfig.thinkingConfig.thinkingLevel").Exists())
+	})
+
+	t.Run("ForwardAsChatCompletions strips thinkingLevel and succeeds on retry", func(t *testing.T) {
+		upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{
+			{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(unavailable503))},
+			{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(okGeminiResp))},
+		}}
+		svc := &GeminiMessagesCompatService{httpUpstream: upstream, cfg: &config.Config{}}
+		body := []byte(`{"model":"gemini-4-hydrogen","reasoning_effort":"low","messages":[{"role":"user","content":"hi"}]}`)
+		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/chat/completions", body)
+
+		res, err := svc.ForwardAsChatCompletions(context.Background(), c, geminiCompatThinkingTestAccount(), body)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Len(t, upstream.requestBodies, 2)
+		require.Equal(t, "low", gjson.GetBytes(upstream.requestBodies[0], "generationConfig.thinkingConfig.thinkingLevel").String())
+		require.False(t, gjson.GetBytes(upstream.requestBodies[1], "generationConfig.thinkingConfig.thinkingLevel").Exists())
+	})
+
+	t.Run("Forward (Messages) strips thinkingLevel and succeeds on retry", func(t *testing.T) {
+		upstream := &queuedHTTPUpstreamStub{responses: []*http.Response{
+			{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(unavailable503))},
+			{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(okGeminiResp))},
+		}}
+		svc := &GeminiMessagesCompatService{httpUpstream: upstream, cfg: &config.Config{}}
+		body := []byte(`{"model":"gemini-4-hydrogen","max_tokens":64,"output_config":{"effort":"low"},"messages":[{"role":"user","content":"hi"}]}`)
+		c, rec := newAntigravityCompatContext(http.MethodPost, "/v1/messages", body)
+
+		res, err := svc.Forward(context.Background(), c, geminiCompatThinkingTestAccount(), body)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Len(t, upstream.requestBodies, 2)
+		require.Equal(t, "low", gjson.GetBytes(upstream.requestBodies[0], "generationConfig.thinkingConfig.thinkingLevel").String())
+		require.False(t, gjson.GetBytes(upstream.requestBodies[1], "generationConfig.thinkingConfig.thinkingLevel").Exists())
+	})
+}
