@@ -83,7 +83,7 @@ const localizedMessages: Record<'en' | 'zh', Record<string, string>> = {
 }
 
 const messages: Record<string, string> = {
-  'usage.latencyTps': 'Avg TPS',
+  'usage.latencyTps': 'TPS',
   'usage.latencyCacheRate': 'Cache rate',
   'usage.latencyCacheRateHint': 'cache rate hint',
   'admin.usage.userDeletedBadge': 'Deleted',
@@ -222,7 +222,7 @@ describe('admin UsageTable tooltip', () => {
     }
   })
 
-  it('shows output TPS in the latency cell using total duration', () => {
+  it('shows decode TPS in the latency cell subtracting first_token_ms', () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', output_tokens: 1000, duration_ms: 20_000, first_token_ms: 10_000 }
     const wrapper = mount(UsageTable, {
       props: {
@@ -232,8 +232,8 @@ describe('admin UsageTable tooltip', () => {
       },
       global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
     })
-    expect(wrapper.findAll('[data-testid="latency-tps"]').map(cell => cell.text())).toEqual(['50.0 t/s', '-', '-'])
-    expect(wrapper.text()).toContain('Avg TPS')
+    expect(wrapper.findAll('[data-testid="latency-tps"]').map(cell => cell.text())).toEqual(['99.9 t/s', '-', '-'])
+    expect(wrapper.text()).toContain('TPS')
   })
 
   it('keeps queue-inclusive first token without disclosing the queue portion', () => {
@@ -258,7 +258,7 @@ describe('admin UsageTable tooltip', () => {
     expect(wrapper.text()).toContain('32.00s')
     expect(wrapper.text()).toContain('50.00s')
     expect(wrapper.text()).not.toContain('62.00s')
-    expect(wrapper.get('[data-testid="latency-tps"]').text()).toBe('2.0 t/s')
+    expect(wrapper.get('[data-testid="latency-tps"]').text()).toBe('5.5 t/s')
     expect(wrapper.find('[data-testid="latency-e2e-uncollected"]').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -1158,33 +1158,33 @@ describe('admin UsageTable latency TPS', () => {
   const barClasses = (wrapper: ReturnType<typeof mountLatency>, requestId: string) =>
     wrapper.find(`[data-row="${requestId}"] [data-testid="latency-bar"]`).classes()
 
-  it('shows average output throughput over the total duration for streaming rows', () => {
+  it('shows decode TPS after subtracting first_token_ms for streaming rows', () => {
     const wrapper = mountLatency([
       { request_id: 'req-tps-stream', output_tokens: 872, duration_ms: 31_260, first_token_ms: 2_910 },
     ])
 
-    expect(wrapper.text()).toContain('Avg TPS')
+    expect(wrapper.text()).toContain('TPS')
     const cell = tpsCell(wrapper, 'req-tps-stream')
-    expect(cell.text()).toBe('27.9 t/s')
+    expect(cell.text()).toBe('30.7 t/s')
     expect(cell.attributes('title')).toBe('usage.latencyTpsHint')
     expect(cell.classes()).toContain('text-emerald-600')
   })
 
   it('colors the TPS text and the bottom bar segment red below 10 t/s and yellow below 20 t/s', () => {
     const wrapper = mountLatency([
-      // first token 12s (warn), total 17s (good), 1.5 t/s (critical)
+      // first token 12s (warn), total 17s (good), (25 - 1) / 5s = 4.8 t/s (critical)
       { request_id: 'req-tps-slow', output_tokens: 25, duration_ms: 17_000, first_token_ms: 12_000 },
-      // first token 2s (good), total 12s (good), 12.5 t/s (warn)
+      // first token 2s (good), total 12s (good), (150 - 1) / 10s = 14.9 t/s (warn)
       { request_id: 'req-tps-mid', output_tokens: 150, duration_ms: 12_000, first_token_ms: 2_000 },
     ])
 
-    expect(tpsCell(wrapper, 'req-tps-slow').text()).toBe('1.5 t/s')
+    expect(tpsCell(wrapper, 'req-tps-slow').text()).toBe('4.8 t/s')
     expect(tpsCell(wrapper, 'req-tps-slow').classes()).toContain('text-red-600')
     expect(barClasses(wrapper, 'req-tps-slow')).toEqual(
       expect.arrayContaining(['from-amber-400', 'via-emerald-500', 'to-red-500']),
     )
 
-    expect(tpsCell(wrapper, 'req-tps-mid').text()).toBe('12.5 t/s')
+    expect(tpsCell(wrapper, 'req-tps-mid').text()).toBe('14.9 t/s')
     expect(tpsCell(wrapper, 'req-tps-mid').classes()).toContain('text-amber-600')
     expect(barClasses(wrapper, 'req-tps-mid')).toEqual(
       expect.arrayContaining(['from-emerald-500', 'via-emerald-500', 'to-amber-400']),
@@ -1207,29 +1207,28 @@ describe('admin UsageTable latency TPS', () => {
     )
   })
 
-  it('uses the same average and hint when first token is missing', () => {
+  it('falls back to total duration with no-first-token hint when first_token_ms is missing', () => {
     const wrapper = mountLatency([
       { request_id: 'req-tps-sync', output_tokens: 500, duration_ms: 10_000, first_token_ms: null },
     ])
 
     const cell = tpsCell(wrapper, 'req-tps-sync')
     expect(cell.text()).toBe('50.0 t/s')
-    expect(cell.attributes('title')).toBe('usage.latencyTpsHint')
+    expect(cell.attributes('title')).toBe('usage.latencyTpsHintNoFirstToken')
   })
 
-  it('keeps buffered and terminal-only output averages and health colors meaningful', () => {
+  it('renders a placeholder when duration_ms <= first_token_ms', () => {
     const wrapper = mountLatency([
-      { request_id: 'req-tps-buffered', output_tokens: 1_095, duration_ms: 9_250, first_token_ms: 9_240 },
-      { request_id: 'req-tps-terminal', output_tokens: 73, duration_ms: 6_761, first_token_ms: 6_760 },
       { request_id: 'req-tps-same-ms', output_tokens: 73, duration_ms: 6_760, first_token_ms: 6_760 },
+      { request_id: 'req-tps-exceeded', output_tokens: 73, duration_ms: 6_760, first_token_ms: 7_000 },
     ])
 
-    expect(tpsCell(wrapper, 'req-tps-buffered').text()).toBe('118 t/s')
-    for (const requestId of ['req-tps-terminal', 'req-tps-same-ms']) {
-      expect(tpsCell(wrapper, requestId).text()).toBe('10.8 t/s')
-      expect(tpsCell(wrapper, requestId).attributes('title')).toBe('usage.latencyTpsHint')
-      expect(tpsCell(wrapper, requestId).classes()).toContain('text-amber-600')
-      expect(barClasses(wrapper, requestId)).toContain('to-amber-400')
+    for (const requestId of ['req-tps-same-ms', 'req-tps-exceeded']) {
+      expect(tpsCell(wrapper, requestId).text()).toBe('-')
+      expect(tpsCell(wrapper, requestId).attributes('title')).toBeUndefined()
+      expect(barClasses(wrapper, requestId)).toEqual(
+        expect.arrayContaining(['from-emerald-500', 'via-emerald-500', 'to-emerald-500']),
+      )
     }
   })
 

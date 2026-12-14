@@ -49,6 +49,9 @@ func TestAccountPerformanceQueryBoundsAndMissingSamples(t *testing.T) {
 	require.Contains(t, performanceMetricsSQL, "event_at >= $2 AND event_at <= $3")
 	require.Contains(t, performanceMetricsSQL, "MIN(r.started_at)>=$2")
 	require.Contains(t, performanceMetricsSQL, "NULLIF(COUNT(*) FILTER(WHERE passed OR failed),0)")
+	require.Contains(t, performanceMetricsSQL, "(output_tokens-1)*1000.0/NULLIF(duration_ms-first_token_ms,0)")
+	require.Contains(t, performanceMetricsSQL, "duration_ms>first_token_ms")
+	require.Contains(t, performanceMetricsSQL, "output_tokens*1000.0/NULLIF(duration_ms,0)")
 }
 func TestAccountPerformanceEvaluateNoSamplesAndHeldLock(t *testing.T) {
 	for _, locked := range []bool{false, true} {

@@ -41,8 +41,16 @@ WITH stats AS (
     ROUND(
       AVG(
         CASE
-          WHEN ul.duration_ms > 0 AND ul.output_tokens > 0
-          THEN ul.output_tokens * 1000.0 / ul.duration_ms
+          WHEN ul.output_tokens >= 2 AND ul.duration_ms > 0
+            AND COALESCE(ul.image_count, 0) = 0 AND COALESCE(ul.image_output_tokens, 0) = 0
+            AND COALESCE(ul.billing_mode, '') NOT IN ('image', 'video')
+            AND ul.first_token_ms IS NOT NULL AND ul.first_token_ms >= 0 AND ul.duration_ms > ul.first_token_ms
+          THEN (ul.output_tokens - 1) * 1000.0 / NULLIF(ul.duration_ms - ul.first_token_ms, 0)
+          WHEN ul.output_tokens >= 2 AND ul.duration_ms > 0
+            AND COALESCE(ul.image_count, 0) = 0 AND COALESCE(ul.image_output_tokens, 0) = 0
+            AND COALESCE(ul.billing_mode, '') NOT IN ('image', 'video')
+            AND ul.first_token_ms IS NULL
+          THEN ul.output_tokens * 1000.0 / NULLIF(ul.duration_ms, 0)
         END
       )::numeric,
       2

@@ -66,3 +66,26 @@ func TestOpsOutputTPSOverviewFailurePolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestOpsOutputTPSQueryContract(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := &opsRepository{db: db}
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+
+	mock.ExpectQuery(
+		`\(ul\.output_tokens - 1\) \* 1000\.0 / NULLIF\(ul\.duration_ms - ul\.first_token_ms, 0\)` +
+			`[\s\S]*ul\.output_tokens \* 1000\.0 / NULLIF\(ul\.duration_ms, 0\)` +
+			`[\s\S]*ul\.output_tokens >= 2 AND ul\.duration_ms > 0` +
+			`[\s\S]*ul\.first_token_ms IS NULL OR \(ul\.first_token_ms >= 0 AND ul\.duration_ms > ul\.first_token_ms\)`,
+	).WithArgs(start, end).WillReturnRows(
+		sqlmock.NewRows([]string{"p5", "p10", "p50", "avg", "count"}).AddRow(10.0, 20.0, 50.0, 60.0, int64(3)),
+	)
+
+	stats, err := repo.queryOutputTPS(context.Background(), &service.OpsDashboardFilter{StartTime: start, EndTime: end})
+	require.NoError(t, err)
+	require.NotNil(t, stats)
+	require.EqualValues(t, 3, stats.SampleCount)
+	require.InDelta(t, 50.0, *stats.P50, 1e-9)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

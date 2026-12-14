@@ -62,9 +62,9 @@ describe('Usage timing details', () => {
       latency: { version: 1, status: 'measured', account_switches: 1, same_account_retries: 0, unknown_transitions: 0, large_body: true, cost_status: 'not_collected', extra_upload_component_ms: 100, extra_wait_component_ms: 200, attempts: [] },
       attempts: [{ kind: 'egress', number: 1, cleanup_canceled: true, account_id: 1, proxy_id: 0, start_ms: 6000, end_ms: 50000, status: 200, reused: false, body_eof: false, request_bytes: 20, response_bytes: 100, events: { response_headers: 10000 } }]
     }] })
-    const wrapper = mount(UsageTimingDialog, { props: { record: { ...row(1), output_tokens: 1_095, duration_ms: 9_250, first_token_ms: 9_240 } }, ...options })
+    const wrapper = mount(UsageTimingDialog, { props: { record: { ...row(1), output_tokens: 872, duration_ms: 31_260, first_token_ms: 2_910 } }, ...options })
     await flushPromises()
-    expect(wrapper.text()).toContain('usage.latencyTps 118 t/s')
+    expect(wrapper.text()).toContain('usage.latencyTps 30.7 t/s')
     expect(wrapper.text()).toContain('requestTiming.tpsNote')
     expect(wrapper.find('[data-testid="attempt-latency"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('latencyObservability.title')

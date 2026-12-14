@@ -268,7 +268,7 @@
               data-testid="latency-tps"
               class="col-start-3 row-start-4 font-medium tabular-nums"
               :class="LATENCY_TEXT_CLASSES[tpsSeverity(usageOutputTps(row) ?? 0)]"
-              :title="t('usage.latencyTpsHint')"
+              :title="row.first_token_ms != null ? t('usage.latencyTpsHint') : t('usage.latencyTpsHintNoFirstToken')"
             >{{ formatUsageOutputTps(row) }}</span>
             <span v-else data-testid="latency-tps" class="col-start-3 row-start-4 text-gray-400 dark:text-gray-500">-</span>
             <template v-if="showCacheRate">

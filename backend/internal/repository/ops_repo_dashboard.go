@@ -70,13 +70,20 @@ SELECT
  AVG(output_tps),
  COUNT(*)
 FROM (
- SELECT ul.output_tokens * 1000.0 / NULLIF(ul.duration_ms, 0) AS output_tps
+ SELECT
+  CASE
+   WHEN ul.first_token_ms IS NOT NULL AND ul.first_token_ms >= 0 AND ul.duration_ms > ul.first_token_ms
+   THEN (ul.output_tokens - 1) * 1000.0 / NULLIF(ul.duration_ms - ul.first_token_ms, 0)
+   WHEN ul.first_token_ms IS NULL
+   THEN ul.output_tokens * 1000.0 / NULLIF(ul.duration_ms, 0)
+  END AS output_tps
  FROM usage_logs ul
  ` + join + `
  ` + where + `
- AND ul.output_tokens > 0 AND ul.duration_ms > 0
+ AND ul.output_tokens >= 2 AND ul.duration_ms > 0
+ AND (ul.first_token_ms IS NULL OR (ul.first_token_ms >= 0 AND ul.duration_ms > ul.first_token_ms))
  AND ul.image_count = 0 AND ul.image_output_tokens = 0
- AND COALESCE(ul.billing_mode, '') <> 'image'
+ AND COALESCE(ul.billing_mode, '') NOT IN ('image', 'video')
  ` + fmt.Sprintf("AND ul.request_type IN (%d, %d, %d, %d)",
 		service.RequestTypeSync, service.RequestTypeStream, service.RequestTypeWSV2, service.RequestTypeCyberBlocked) + `
 ) rates`

@@ -103,7 +103,7 @@ export default {
   "parent": "所属出口尝试",
   "success": "转发成功",
   "client_disconnected": "客户端已断开",
-  "tpsNote": "平均 TPS = 输出 Token ÷ 记录的总耗时(秒). 包含等待时间及上游计入输出用量的推理 Token, 不扣除首字延迟, 不代表模型实际生成速度.",
+  "tpsNote": "生成速度 = (输出 Token − 1) ÷ (总耗时 − 首字)(秒)，已扣除首字延迟；无首字数据时回退为 输出 Token ÷ 总耗时(秒)。输出可能含上游计入输出用量的推理 Token；总耗时 ≤ 首字耗时或输出不足 2 Token 时不计算。",
   "health": {
     "good": "正常",
     "warn": "需留意",

@@ -38,10 +38,12 @@ func TestAccountPerformancePostgresWindowAndSuccessfulAverages(t *testing.T) {
 		write       int
 		output      int
 		duration    int
-		ttft        int
+		ttft        *int
+		nonStream   bool
 		traces      int
 		mutateTrace func(map[string]any)
 	}
+	intPtr := func(v int) *int { return &v }
 	add := func(s sample) {
 		t.Helper()
 		billingMode := "token"
@@ -49,8 +51,8 @@ func TestAccountPerformancePostgresWindowAndSuccessfulAverages(t *testing.T) {
 			UserID: user.ID, APIKeyID: key.ID, AccountID: account.ID,
 			RequestID: suffix + "-" + s.name, Model: "synthetic-performance",
 			InputTokens: s.input, CacheReadTokens: s.read, CacheCreationTokens: s.write,
-			OutputTokens: s.output, DurationMs: &s.duration, FirstTokenMs: &s.ttft,
-			Stream: true, RateMultiplier: 1, BillingMode: &billingMode, CreatedAt: s.recorded,
+			OutputTokens: s.output, DurationMs: &s.duration, FirstTokenMs: s.ttft,
+			Stream: !s.nonStream, RateMultiplier: 1, BillingMode: &billingMode, CreatedAt: s.recorded,
 		}
 		inserted, err := usage.Create(ctx, row)
 		require.NoError(t, err)
@@ -72,9 +74,9 @@ func TestAccountPerformancePostgresWindowAndSuccessfulAverages(t *testing.T) {
 		}
 	}
 	// Lower boundary is inclusive; completion/insert happens after event start.
-	add(sample{name: "inclusive-start-z", input: 25, read: 50, write: 25, event: since, recorded: since.Add(2 * time.Second), output: 100, duration: 2000, ttft: 500, traces: 1})
+	add(sample{name: "inclusive-start-z", input: 25, read: 50, write: 25, event: since, recorded: since.Add(2 * time.Second), output: 100, duration: 2000, ttft: intPtr(500), traces: 1})
 	// RFC3339Nano and explicit timezone offset must work on PostgreSQL 14-18.
-	add(sample{name: "nanoseconds-offset", input: 100, read: 900, event: now.Add(-5 * time.Minute).Add(123456789 * time.Nanosecond).In(time.FixedZone("fixture", 9*3600)), recorded: now.Add(-4 * time.Minute), output: 400, duration: 4000, ttft: 1500, traces: 1})
+	add(sample{name: "nanoseconds-offset", input: 100, read: 900, event: now.Add(-5 * time.Minute).Add(123456789 * time.Nanosecond).In(time.FixedZone("fixture", 9*3600)), recorded: now.Add(-4 * time.Minute), output: 400, duration: 4000, ttft: intPtr(1500), traces: 1})
 
 	for _, s := range []sample{
 		// Delayed insertion cannot pull an older event into the window.
@@ -97,7 +99,7 @@ func TestAccountPerformancePostgresWindowAndSuccessfulAverages(t *testing.T) {
 			s.recorded = s.event.Add(time.Second)
 		}
 		s.input, s.read = 1, 999
-		s.output, s.duration, s.ttft = 9000, 1000, 900
+		s.output, s.duration, s.ttft = 9000, 1000, intPtr(900)
 		add(s)
 	}
 
@@ -123,7 +125,7 @@ func TestAccountPerformancePostgresWindowAndSuccessfulAverages(t *testing.T) {
 	require.Equal(t, 2, got.TTFTSamples)
 	require.NotNil(t, got.AvgTPS)
 	require.NotNil(t, got.AvgTTFTMs)
-	require.InDelta(t, 75, *got.AvgTPS, 0.00001, "arithmetic mean of 100/2 and 400/4, not pooled tokens/duration")
+	require.InDelta(t, 112.8, *got.AvgTPS, 0.00001, "arithmetic mean of (100-1)/1.5=66 and (400-1)/2.5=159.6 decode TPS")
 	require.InDelta(t, 1000, *got.AvgTTFTMs, 0.00001)
 	require.Nil(t, got.DegradationPercent, "no quality probes is unknown, never 0%%")
 	require.Zero(t, got.QualitySamples)
@@ -155,7 +157,7 @@ func TestAccountPerformancePostgresWindowAndSuccessfulAverages(t *testing.T) {
 	require.Equal(t, now.Add(-15*time.Minute), got.WindowStart)
 	require.Equal(t, 1, got.TPSSamples)
 	require.Equal(t, 1, got.TTFTSamples)
-	require.InDelta(t, 100, *got.AvgTPS, 0.00001)
+	require.InDelta(t, 159.6, *got.AvgTPS, 0.00001)
 	require.InDelta(t, 1500, *got.AvgTTFTMs, 0.00001)
 	require.Equal(t, 1, got.CacheSamples)
 	require.InDelta(t, 90, *got.AvgCachePercent, 0.00001)
@@ -167,6 +169,20 @@ func TestAccountPerformancePostgresWindowAndSuccessfulAverages(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 3, metrics[account.ID].CacheSamples)
 	require.InDelta(t, (90.0+0+100)/3, *metrics[account.ID].AvgCachePercent, 0.00001)
+
+	// Non-streaming requests without first_token_ms fall back to output_tokens/duration_ms;
+	// streaming requests with duration_ms <= first_token_ms are excluded from TPS samples.
+	add(sample{name: "non-streaming-fallback", nonStream: true, output: 100, duration: 2000, ttft: nil, event: now, recorded: now, traces: 1})
+	add(sample{name: "zero-decode-window", output: 200, duration: 2000, ttft: intPtr(2000), event: now, recorded: now, traces: 1})
+	metrics, err = readAccountPerformance(ctx, tx, []int64{account.ID}, now)
+	require.NoError(t, err)
+	got = metrics[account.ID]
+	require.Equal(t, 2, got.TPSSamples)
+	require.NotNil(t, got.AvgTPS)
+	require.InDelta(t, (159.6+50.0)/2, *got.AvgTPS, 0.00001)
+	require.Equal(t, 2, got.TTFTSamples)
+	require.NotNil(t, got.AvgTTFTMs)
+	require.InDelta(t, 1750, *got.AvgTTFTMs, 0.00001)
 }
 
 func TestAccountPerformancePostgresCompletedQualityProbeRounds(t *testing.T) {

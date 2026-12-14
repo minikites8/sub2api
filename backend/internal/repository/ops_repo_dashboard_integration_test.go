@@ -30,45 +30,53 @@ func TestOpsOutputTPSDistribution(t *testing.T) {
 		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM groups WHERE id IN ($1, $2)", group.ID, otherGroup.ID)
 		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM users WHERE id = $1", user.ID)
 	})
-	insert := func(at time.Time, groupID *int64, output int, duration *int, requestType service.RequestType, imageCount, imageTokens int, billingMode string) {
+	insert := func(at time.Time, groupID *int64, output int, duration, firstToken *int, requestType service.RequestType, imageCount, imageTokens int, billingMode string) {
 		t.Helper()
 		_, err := integrationDB.ExecContext(ctx, `INSERT INTO usage_logs
-   (user_id, api_key_id, account_id, group_id, request_id, model, input_tokens, output_tokens, duration_ms, request_type, image_count, image_output_tokens, billing_mode, created_at, image_size)
-   VALUES ($1,$2,$3,$4,$5,'gpt-test',100000,$6,$7,$8,$9,$10,$11,$12,CASE WHEN $9 > 0 THEN '1K' ELSE NULL END)`,
-			user.ID, key.ID, account.ID, groupID, fmt.Sprintf("output-tps-%d-%d", user.ID, time.Now().UnixNano()), output, duration, requestType, imageCount, imageTokens, billingMode, at)
+   (user_id, api_key_id, account_id, group_id, request_id, model, input_tokens, output_tokens, duration_ms, first_token_ms, request_type, image_count, image_output_tokens, billing_mode, created_at, image_size)
+   VALUES ($1,$2,$3,$4,$5,'gpt-test',100000,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $10 > 0 THEN '1K' ELSE NULL END)`,
+			user.ID, key.ID, account.ID, groupID, fmt.Sprintf("output-tps-%d-%d", user.ID, time.Now().UnixNano()), output, duration, firstToken, requestType, imageCount, imageTokens, billingMode, at)
 		require.NoError(t, err)
 	}
-	// Rates 1, 10, 100, 1000: unequal durations catch ratio-of-sums mistakes.
+	intPtr := func(v int) *int { return &v }
+	// Rates 1 (sync fallback: 2/2s), 10 ((21-1)/2s), 100 ((101-1)/1s), 1000 ((501-1)/0.5s):
+	// unequal durations catch ratio-of-sums mistakes, and TTFT subtraction is verified.
 	// Put samples in the raw head, stable hourly buckets, and raw tail.
 	for _, sample := range []struct {
 		output, duration int
+		firstToken       *int
 		kind             service.RequestType
 		at               time.Time
 	}{
-		{1, 1000, service.RequestTypeSync, start},
-		{20, 2000, service.RequestTypeStream, start.Add(time.Hour)},
-		{100, 1000, service.RequestTypeWSV2, start.Add(2 * time.Hour)},
-		{500, 500, service.RequestTypeCyberBlocked, end.Add(-time.Minute)},
+		{2, 2000, nil, service.RequestTypeSync, start},
+		{21, 3000, intPtr(1000), service.RequestTypeStream, start.Add(time.Hour)},
+		{101, 1500, intPtr(500), service.RequestTypeWSV2, start.Add(2 * time.Hour)},
+		{501, 1500, intPtr(1000), service.RequestTypeCyberBlocked, end.Add(-time.Minute)},
 	} {
-		insert(sample.at, &group.ID, sample.output, &sample.duration, sample.kind, 0, 0, "token")
+		insert(sample.at, &group.ID, sample.output, &sample.duration, sample.firstToken, sample.kind, 0, 0, "token")
 	}
 	positive, zero, negative := 1000, 0, -1
 	for _, d := range []*int{nil, &zero, &negative} {
-		insert(start, &group.ID, 9999, d, service.RequestTypeSync, 0, 0, "token")
+		insert(start, &group.ID, 9999, d, nil, service.RequestTypeSync, 0, 0, "token")
 	}
-	for _, n := range []int{0, -1} {
-		insert(start, &group.ID, n, &positive, service.RequestTypeSync, 0, 0, "token")
+	for _, n := range []int{0, -1, 1} {
+		insert(start, &group.ID, n, &positive, nil, service.RequestTypeSync, 0, 0, "token")
+		insert(start, &group.ID, n, &positive, intPtr(100), service.RequestTypeStream, 0, 0, "token")
+	}
+	for _, ft := range []*int{intPtr(1000), intPtr(1200), intPtr(-1)} {
+		insert(start, &group.ID, 9999, &positive, ft, service.RequestTypeStream, 0, 0, "token")
 	}
 	for _, kind := range []service.RequestType{service.RequestTypeLive, service.RequestTypeUnknown} {
-		insert(start, &group.ID, 9999, &positive, kind, 0, 0, "token")
+		insert(start, &group.ID, 9999, &positive, nil, kind, 0, 0, "token")
 	}
-	insert(start, &group.ID, 9999, &positive, service.RequestTypeSync, 1, 0, "token")
-	insert(start, &group.ID, 9999, &positive, service.RequestTypeSync, 0, 1, "token")
-	insert(start, &group.ID, 9999, &positive, service.RequestTypeSync, 0, 0, "image")
-	insert(start.Add(-time.Second), &group.ID, 9999, &positive, service.RequestTypeSync, 0, 0, "token")
-	insert(end, &group.ID, 9999, &positive, service.RequestTypeSync, 0, 0, "token")
-	insert(start, &otherGroup.ID, 9999, &positive, service.RequestTypeSync, 0, 0, "token")
-	insert(start, nil, 50, &positive, service.RequestTypeSync, 0, 0, "token")
+	insert(start, &group.ID, 9999, &positive, nil, service.RequestTypeSync, 1, 0, "token")
+	insert(start, &group.ID, 9999, &positive, nil, service.RequestTypeSync, 0, 1, "token")
+	insert(start, &group.ID, 9999, &positive, nil, service.RequestTypeSync, 0, 0, "image")
+	insert(start, &group.ID, 9999, &positive, nil, service.RequestTypeSync, 0, 0, "video")
+	insert(start.Add(-time.Second), &group.ID, 9999, &positive, nil, service.RequestTypeSync, 0, 0, "token")
+	insert(end, &group.ID, 9999, &positive, nil, service.RequestTypeSync, 0, 0, "token")
+	insert(start, &otherGroup.ID, 9999, &positive, nil, service.RequestTypeSync, 0, 0, "token")
+	insert(start, nil, 50, &positive, nil, service.RequestTypeSync, 0, 0, "token")
 	repo := NewOpsRepository(integrationDB).(*opsRepository)
 	filter := &service.OpsDashboardFilter{StartTime: start, EndTime: end, Platform: " OpenAI ", GroupID: &group.ID}
 	assertStats := func(stats *service.OpsOutputTPS) {
@@ -108,6 +116,60 @@ func TestOpsOutputTPSDistribution(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, fallback.SampleCount)
 	require.Equal(t, 50.0, *fallback.P50)
+}
+
+func TestOpsOpenAITokenStatsDecodeTPS(t *testing.T) {
+	ctx := context.Background()
+	client := testEntClient(t)
+	user := mustCreateUser(t, client, &service.User{})
+	key := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID})
+	account := mustCreateAccount(t, client, &service.Account{Name: "token-stats-tps", Platform: service.PlatformOpenAI})
+	group := mustCreateGroup(t, client, &service.Group{Name: "token-stats-tps", Platform: service.PlatformOpenAI})
+	start := time.Date(2021, 1, 18, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	t.Cleanup(func() {
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM usage_logs WHERE user_id = $1", user.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM api_keys WHERE id = $1", key.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM accounts WHERE id = $1", account.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM groups WHERE id = $1", group.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM users WHERE id = $1", user.ID)
+	})
+	intPtr := func(v int) *int { return &v }
+	insert := func(model string, output int, duration, firstToken *int, imageCount int, billingMode string) {
+		t.Helper()
+		_, err := integrationDB.ExecContext(ctx, `INSERT INTO usage_logs
+   (user_id, api_key_id, account_id, group_id, request_id, model, input_tokens, output_tokens, duration_ms, first_token_ms, request_type, image_count, image_output_tokens, billing_mode, created_at, image_size)
+   VALUES ($1,$2,$3,$4,$5,$6,100,$7,$8,$9,$10,$11,0,$12,$13,CASE WHEN $11 > 0 THEN '1K' ELSE NULL END)`,
+			user.ID, key.ID, account.ID, group.ID, fmt.Sprintf("token-stats-tps-%d-%d", user.ID, time.Now().UnixNano()), model, output, duration, firstToken, service.RequestTypeStream, imageCount, billingMode, start.Add(time.Minute))
+		require.NoError(t, err)
+	}
+	// Streaming: (101 - 1) / (3000 - 1000)ms = 50.0 t/s
+	insert("gpt-decode-test", 101, intPtr(3000), intPtr(1000), 0, "token")
+	// Non-streaming fallback: 200 / 2000ms = 100.0 t/s
+	insert("gpt-decode-test", 200, intPtr(2000), nil, 0, "token")
+	// Excluded from avg_tokens_per_sec (still counted in request_count):
+	// duration <= first_token, negative first_token, single token, image, video
+	insert("gpt-decode-test", 500, intPtr(1000), intPtr(1000), 0, "token")
+	insert("gpt-decode-test", 500, intPtr(1000), intPtr(1200), 0, "token")
+	insert("gpt-decode-test", 500, intPtr(1000), intPtr(-1), 0, "token")
+	insert("gpt-decode-test", 1, intPtr(1000), intPtr(100), 0, "token")
+	insert("gpt-decode-test", 500, intPtr(1000), nil, 1, "token")
+	insert("gpt-decode-test", 500, intPtr(1000), nil, 0, "video")
+
+	repo := NewOpsRepository(integrationDB).(*opsRepository)
+	resp, err := repo.GetOpenAITokenStats(ctx, &service.OpsOpenAITokenStatsFilter{
+		TimeRange: "1h",
+		StartTime: start,
+		EndTime:   end,
+		GroupID:   &group.ID,
+		TopN:      10,
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Items, 1)
+	require.Equal(t, "gpt-decode-test", resp.Items[0].Model)
+	require.EqualValues(t, 8, resp.Items[0].RequestCount)
+	require.NotNil(t, resp.Items[0].AvgTokensPerSec)
+	require.InDelta(t, 75.0, *resp.Items[0].AvgTokensPerSec, 1e-9)
 }
 
 func TestOpsOutputTPSQueryDeadline(t *testing.T) {

@@ -52,8 +52,13 @@ WITH source AS (
  AND COALESCE(image_count,0)=0 AND COALESCE(image_output_tokens,0)=0 AND COALESCE(billing_mode,'token') NOT IN ('image','video')
 ), usage AS (
  SELECT account_id,
- AVG(output_tokens*1000.0/NULLIF(duration_ms,0)) FILTER(WHERE output_tokens>=2 AND duration_ms>0) AS tps,
- COUNT(*) FILTER(WHERE output_tokens>=2 AND duration_ms>0) AS tps_n,
+ AVG(CASE
+  WHEN first_token_ms IS NOT NULL AND first_token_ms>=0 AND duration_ms>first_token_ms
+  THEN (output_tokens-1)*1000.0/NULLIF(duration_ms-first_token_ms,0)
+  WHEN first_token_ms IS NULL
+  THEN output_tokens*1000.0/NULLIF(duration_ms,0)
+ END) FILTER(WHERE output_tokens>=2 AND duration_ms>0 AND (first_token_ms IS NULL OR (first_token_ms>=0 AND duration_ms>first_token_ms))) AS tps,
+ COUNT(*) FILTER(WHERE output_tokens>=2 AND duration_ms>0 AND (first_token_ms IS NULL OR (first_token_ms>=0 AND duration_ms>first_token_ms))) AS tps_n,
  AVG(first_token_ms) FILTER(WHERE stream AND first_token_ms>=0 AND first_token_ms<=duration_ms AND output_tokens>=2) AS ttft,
  COUNT(*) FILTER(WHERE stream AND first_token_ms>=0 AND first_token_ms<=duration_ms AND output_tokens>=2) AS ttft_n,
  AVG(100.0*cache_read_tokens/NULLIF(input_tokens::numeric+cache_read_tokens+cache_creation_tokens,0))

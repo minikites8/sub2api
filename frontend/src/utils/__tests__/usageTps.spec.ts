@@ -3,13 +3,20 @@ import { describe, expect, it } from 'vitest'
 import { formatUsageOutputTps, usageOutputTps } from '../usageTps'
 
 describe('usageTps', () => {
-  it('averages all output tokens over the full recorded duration', () => {
-    expect(usageOutputTps({ output_tokens: 872, duration_ms: 31_260, first_token_ms: 2_910 })).toBeCloseTo(27.895, 3)
-    expect(formatUsageOutputTps({ output_tokens: 872, duration_ms: 31_260, first_token_ms: 2_910 })).toBe('27.9 t/s')
+  it('subtracts first_token_ms and uses (output_tokens - 1) for streaming decode TPS', () => {
+    expect(usageOutputTps({ output_tokens: 872, duration_ms: 31_260, first_token_ms: 2_910 })).toBeCloseTo(30.723, 3)
+    expect(formatUsageOutputTps({ output_tokens: 872, duration_ms: 31_260, first_token_ms: 2_910 })).toBe('30.7 t/s')
+    expect(usageOutputTps({ output_tokens: 501, duration_ms: 12_000, first_token_ms: 2_000 })).toBe(50)
+    expect(formatUsageOutputTps({ output_tokens: 501, duration_ms: 12_000, first_token_ms: 2_000 })).toBe('50.0 t/s')
   })
 
-  it.each([0, 1_000, 9_999, 10_000, 10_001, null, undefined])(
-    'uses the same average with first_token_ms=%s, including missing and terminal-only output',
+  it('handles zero first_token_ms as a valid streaming TTFT', () => {
+    expect(usageOutputTps({ output_tokens: 1_000, duration_ms: 10_000, first_token_ms: 0 })).toBeCloseTo(99.9, 6)
+    expect(formatUsageOutputTps({ output_tokens: 1_000, duration_ms: 10_000, first_token_ms: 0 })).toBe('99.9 t/s')
+  })
+
+  it.each([null, undefined])(
+    'falls back to output_tokens / duration_ms for non-streaming records (first_token_ms=%s)',
     (firstTokenMs) => {
       const row = { output_tokens: 500, duration_ms: 10_000, first_token_ms: firstTokenMs }
       expect(usageOutputTps(row)).toBe(50)
@@ -17,18 +24,18 @@ describe('usageTps', () => {
     },
   )
 
-  it.each([
-    // Synthetic records reproduce the reported 109500 and 73000 t/s spikes
-    // with 10ms and 1ms after the first token, respectively.
-    { output_tokens: 1_095, duration_ms: 9_250, first_token_ms: 9_240, expected: '118 t/s' },
-    { output_tokens: 73, duration_ms: 6_761, first_token_ms: 6_760, expected: '10.8 t/s' },
-  ])('does not amplify buffered output with a $duration_ms ms duration', ({ expected, ...row }) => {
-    expect(formatUsageOutputTps(row)).toBe(expected)
-  })
+  it.each([10_000, 10_001, -1, NaN, Infinity, -Infinity])(
+    'returns null when first_token_ms=%s produces a non-positive or invalid decode window',
+    (firstTokenMs) => {
+      const row = { output_tokens: 500, duration_ms: 10_000, first_token_ms: firstTokenMs }
+      expect(usageOutputTps(row)).toBeNull()
+      expect(formatUsageOutputTps(row)).toBeNull()
+    },
+  )
 
   it('rounds to an integer from 100 t/s upwards', () => {
-    expect(formatUsageOutputTps({ output_tokens: 3_000, duration_ms: 10_000, first_token_ms: 1_000 })).toBe('300 t/s')
-    expect(formatUsageOutputTps({ output_tokens: 999, duration_ms: 10_000, first_token_ms: 0 })).toBe('99.9 t/s')
+    expect(formatUsageOutputTps({ output_tokens: 3_001, duration_ms: 11_000, first_token_ms: 1_000 })).toBe('300 t/s')
+    expect(formatUsageOutputTps({ output_tokens: 999, duration_ms: 10_000, first_token_ms: null })).toBe('99.9 t/s')
   })
 
   it('returns null when there is nothing meaningful to measure', () => {
@@ -40,10 +47,11 @@ describe('usageTps', () => {
     expect(formatUsageOutputTps({ output_tokens: 0, duration_ms: 5_000 })).toBeNull()
   })
 
-  it('does not treat a single placeholder token from an interrupted stream as throughput', () => {
+  it('does not treat a single token as measurable decode throughput', () => {
     const interrupted = { output_tokens: 1, duration_ms: 21_135, first_token_ms: 973 }
     expect(usageOutputTps(interrupted)).toBeNull()
     expect(formatUsageOutputTps(interrupted)).toBeNull()
+    expect(usageOutputTps({ output_tokens: 1, duration_ms: 5_000, first_token_ms: null })).toBeNull()
   })
 
   it.each([-1, NaN, Infinity, -Infinity])('rejects invalid output or duration %s', (invalid) => {
@@ -54,6 +62,7 @@ describe('usageTps', () => {
   it('skips image and video requests', () => {
     expect(usageOutputTps({ output_tokens: 4_160, duration_ms: 40_000, image_count: 1 })).toBeNull()
     expect(usageOutputTps({ output_tokens: 4_160, duration_ms: 40_000, image_output_tokens: 4_160 })).toBeNull()
+    expect(usageOutputTps({ output_tokens: 100, duration_ms: 40_000, billing_mode: 'image' })).toBeNull()
     expect(usageOutputTps({ output_tokens: 100, duration_ms: 40_000, billing_mode: 'video' })).toBeNull()
   })
 })

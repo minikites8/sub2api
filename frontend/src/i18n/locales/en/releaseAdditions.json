@@ -80,7 +80,7 @@
     "parent": "Parent egress",
     "success": "Forward succeeded",
     "client_disconnected": "Client disconnected",
-    "tpsNote": "TPS is estimated from the usage record. Reasoning tokens, upstream buffering or a short post-first-token window may inflate it; it is not a direct measurement of model generation speed.",
+    "tpsNote": "Decode TPS = (output tokens − 1) ÷ (total duration − first token) (seconds), subtracting first-token latency; falls back to output tokens ÷ total duration (seconds) when first-token data is absent. Output may include reasoning tokens reported in output usage; unavailable when total duration ≤ first token or output tokens < 2.",
     "health": {
       "good": "Normal",
       "warn": "Watch",

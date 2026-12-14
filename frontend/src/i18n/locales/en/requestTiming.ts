@@ -103,7 +103,7 @@ export default {
   "parent": "Parent egress",
   "success": "Forward succeeded",
   "client_disconnected": "Client disconnected",
-  "tpsNote": "Average TPS = output tokens ÷ total recorded duration (seconds). Includes waiting time and any reasoning tokens reported in output usage. The first-token latency is not subtracted; this is not a measurement of model generation speed.",
+  "tpsNote": "Decode TPS = (output tokens − 1) ÷ (total duration − first token) (seconds), subtracting first-token latency; falls back to output tokens ÷ total duration (seconds) when first-token data is absent. Output may include reasoning tokens reported in output usage; unavailable when total duration ≤ first token or output tokens < 2.",
   "health": {
     "good": "Normal",
     "warn": "Watch",

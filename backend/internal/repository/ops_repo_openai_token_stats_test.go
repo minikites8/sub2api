@@ -231,3 +231,41 @@ func TestOpsRepositoryGetOpenAITokenStats_EmptyResult(t *testing.T) {
 
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestOpsRepositoryGetOpenAITokenStats_DecodeTPSFormula(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := &opsRepository{db: db}
+
+	start := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	filter := &service.OpsOpenAITokenStatsFilter{
+		TimeRange: "1h",
+		StartTime: start,
+		EndTime:   end,
+		TopN:      10,
+	}
+
+	formulaPattern := `ul\.output_tokens >= 2 AND ul\.duration_ms > 0` +
+		`[\s\S]*ul\.first_token_ms IS NOT NULL AND ul\.first_token_ms >= 0 AND ul\.duration_ms > ul\.first_token_ms` +
+		`[\s\S]*\(ul\.output_tokens - 1\) \* 1000\.0 / NULLIF\(ul\.duration_ms - ul\.first_token_ms, 0\)` +
+		`[\s\S]*ul\.first_token_ms IS NULL` +
+		`[\s\S]*ul\.output_tokens \* 1000\.0 / NULLIF\(ul\.duration_ms, 0\)`
+
+	mock.ExpectQuery(formulaPattern + `[\s\S]*SELECT COUNT\(\*\) FROM stats`).
+		WithArgs(start, end).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(1)))
+
+	mock.ExpectQuery(formulaPattern + `[\s\S]*ORDER BY request_count DESC, model ASC\s+LIMIT \$3`).
+		WithArgs(start, end, 10).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"model", "request_count", "avg_tokens_per_sec", "avg_first_token_ms",
+			"total_output_tokens", "avg_duration_ms", "requests_with_first_token",
+		}).AddRow("gpt-5", int64(2), 45.5, 500.0, int64(200), int64(3000), int64(2)))
+
+	resp, err := repo.GetOpenAITokenStats(context.Background(), filter)
+	require.NoError(t, err)
+	require.Len(t, resp.Items, 1)
+	require.NotNil(t, resp.Items[0].AvgTokensPerSec)
+	require.InDelta(t, 45.5, *resp.Items[0].AvgTokensPerSec, 1e-9)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

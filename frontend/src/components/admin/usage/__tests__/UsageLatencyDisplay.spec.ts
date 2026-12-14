@@ -56,7 +56,7 @@ describe('server latency display without pre-forward wait disclosure', () => {
         expect(latency.querySelector('.row-start-1.col-start-3')?.textContent?.trim()).toBe('2.02s')
         expect(latency.querySelector('.row-start-2.col-start-3')?.textContent?.trim()).toBe('18.95s')
         expect(wrapper.get('th').text()).toBe('Latency')
-        expect(wrapper.get('[data-testid="latency-tps"]').text()).toBe('10.6 t/s')
+        expect(wrapper.get('[data-testid="latency-tps"]').text()).toBe('11.8 t/s')
       })
     }
 

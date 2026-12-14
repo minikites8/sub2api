@@ -1,20 +1,21 @@
 import type { UsageLog } from '@/types'
-import { BILLING_MODE_VIDEO } from './billingMode'
+import { BILLING_MODE_IMAGE, BILLING_MODE_VIDEO } from './billingMode'
 
 type UsageTpsRow = Partial<
   Pick<UsageLog, 'output_tokens' | 'duration_ms' | 'first_token_ms' | 'image_count' | 'image_output_tokens' | 'billing_mode'>
 >
 
 /**
- * Average output throughput (tokens/s) over the recorded request duration.
+ * Per-request output speed (Decode TPS, tokens/s) for usage latency displays.
  *
- * Use the same window for streaming and non-streaming records. Output tokens
- * can include reasoning generated before the first visible token, and buffered
- * tool output can arrive only at completion. Subtracting first_token_ms would
- * divide the full output count by an unrelated, potentially tiny window.
- *
- * This includes waiting time and is not a measurement of model generation speed.
- * Image/video requests and records without valid output or duration are excluded.
+ * - Streaming records with `first_token_ms` recorded:
+ *   `(output_tokens - 1) / ((duration_ms - first_token_ms) / 1000)`,
+ *   requiring `first_token_ms >= 0` and `duration_ms > first_token_ms`.
+ *   Invalid or non-positive decode windows return `null`.
+ * - Non-streaming records without `first_token_ms` (`null` / `undefined`):
+ *   falls back to `output_tokens / (duration_ms / 1000)` over total duration.
+ * - Image/video requests, records with fewer than 2 output tokens, and invalid
+ *   durations return `null`.
  */
 export const usageOutputTps = (row: UsageTpsRow | null | undefined): number | null => {
   const outputTokens = row?.output_tokens ?? 0
@@ -22,8 +23,25 @@ export const usageOutputTps = (row: UsageTpsRow | null | undefined): number | nu
   if (!Number.isFinite(outputTokens) || !Number.isFinite(durationMs) || outputTokens < 2 || durationMs <= 0) {
     return null
   }
-  if ((row?.image_count ?? 0) > 0 || (row?.image_output_tokens ?? 0) > 0 || row?.billing_mode === BILLING_MODE_VIDEO) {
+  if (
+    (row?.image_count ?? 0) > 0 ||
+    (row?.image_output_tokens ?? 0) > 0 ||
+    row?.billing_mode === BILLING_MODE_IMAGE ||
+    row?.billing_mode === BILLING_MODE_VIDEO
+  ) {
     return null
+  }
+  const firstTokenMs = row?.first_token_ms
+  if (firstTokenMs != null) {
+    if (!Number.isFinite(firstTokenMs) || firstTokenMs < 0) {
+      return null
+    }
+    const decodeMs = durationMs - firstTokenMs
+    if (decodeMs <= 0) {
+      return null
+    }
+    const tps = (outputTokens - 1) / (decodeMs / 1000)
+    return Number.isFinite(tps) ? tps : null
   }
   const tps = outputTokens / (durationMs / 1000)
   return Number.isFinite(tps) ? tps : null
