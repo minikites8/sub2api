@@ -87,6 +87,7 @@ type Handlers struct {
 	AsyncImage       *AsyncImageHandler
 	BatchImage       *BatchImageHandler
 	GPTAutoUser      *GPTAutoUserHandler
+	ApinodeMigration *ApinodeMigrationHandler
 }
 
 // BuildInfo contains build-time information

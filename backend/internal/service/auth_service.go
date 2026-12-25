@@ -760,7 +760,7 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (string
 
 	// 检查用户状态
 	if !user.IsActive() {
-		return "", nil, ErrUserNotActive
+		return "", nil, s.InactiveUserError(user)
 	}
 
 	// 生成JWT token
@@ -868,7 +868,7 @@ func (s *AuthService) LoginOrRegisterOAuth(ctx context.Context, email, username 
 	}
 
 	if !user.IsActive() {
-		return "", nil, ErrUserNotActive
+		return "", nil, s.InactiveUserError(user)
 	}
 
 	// 尽力补全：当用户名为空时，使用第三方返回的用户名回填。
@@ -1085,7 +1085,7 @@ func (s *AuthService) loginOrRegisterOAuthWithTokenPair(ctx context.Context, ema
 	}
 
 	if !user.IsActive() {
-		return nil, nil, ErrUserNotActive
+		return nil, nil, s.InactiveUserError(user)
 	}
 
 	if user.Username == "" && username != "" {
@@ -1872,7 +1872,7 @@ func (s *AuthService) GenerateToken(ctx context.Context, user *User) (string, er
 // generateAccessToken 生成带会话 ID 与绑定指纹的 access token。
 func (s *AuthService) generateAccessToken(user *User, sessionID, bindingHash string) (string, error) {
 	if user == nil || !user.IsActive() {
-		return "", ErrUserNotActive
+		return "", s.InactiveUserError(user)
 	}
 	now := time.Now()
 	var expiresAt time.Time
@@ -1950,7 +1950,7 @@ func (s *AuthService) RefreshToken(ctx context.Context, oldTokenString string) (
 
 	// 检查用户状态
 	if !user.IsActive() {
-		return "", ErrUserNotActive
+		return "", s.InactiveUserError(user)
 	}
 
 	// Security: Check TokenVersion to prevent refreshing revoked tokens
@@ -2095,7 +2095,7 @@ func (s *AuthService) ResetPassword(ctx context.Context, email, token, newPasswo
 
 	// Check if user is active
 	if !user.IsActive() {
-		return ErrUserNotActive
+		return s.InactiveUserError(user)
 	}
 
 	// Hash new password
@@ -2144,7 +2144,7 @@ type TokenPairWithUser struct {
 // familyID: 可选的Token家族ID，用于Token轮转时保持家族关系
 func (s *AuthService) GenerateTokenPair(ctx context.Context, user *User, familyID string) (*TokenPair, error) {
 	if user == nil || !user.IsActive() {
-		return nil, ErrUserNotActive
+		return nil, s.InactiveUserError(user)
 	}
 	// 检查 refreshTokenCache 是否可用
 	if s.refreshTokenCache == nil {
@@ -2283,7 +2283,7 @@ func (s *AuthService) RefreshTokenPair(ctx context.Context, refreshToken string)
 	if !user.IsActive() {
 		// 用户被禁用，撤销整个Token家族
 		_ = s.refreshTokenCache.DeleteTokenFamily(ctx, data.FamilyID)
-		return nil, ErrUserNotActive
+		return nil, s.InactiveUserError(user)
 	}
 
 	// 检查TokenVersion（密码更改后所有Token失效）

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -80,6 +81,11 @@ func jwtAuth(
 		}
 
 		// 检查用户状态
+		if user.IsMigrated() {
+			migrated := authService.InactiveUserError(user)
+			AbortWithError(c, 401, infraerrors.Reason(migrated), infraerrors.Message(migrated))
+			return
+		}
 		if !user.IsActive() {
 			AbortWithError(c, 401, "USER_INACTIVE", "User account is not active")
 			return

@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/migrationproto"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/sysutil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/upstreamroute"
 	"github.com/spf13/viper"
@@ -112,6 +113,7 @@ type Config struct {
 	BatchImage              BatchImageConfig              `mapstructure:"batch_image"`
 	ImageStorage            ImageStorageConfig            `mapstructure:"image_storage"`
 	Plugins                 PluginConfig                  `mapstructure:"plugins"`
+	CoveOneMigration        CoveOneMigrationConfig        `mapstructure:"coveone_migration"`
 
 	// Enforce only API-key spending windows in simple mode.
 	SimpleModeKeyRateLimitEnabled bool `mapstructure:"simple_mode_key_rate_limit_enabled" yaml:"simple_mode_key_rate_limit_enabled"`
@@ -2065,6 +2067,50 @@ type DailyCheckinRewardTier struct {
 	Weight     float64 `json:"weight" mapstructure:"weight" yaml:"weight"`
 }
 
+// DefaultCoveOneMigrationSettleSeconds 是 settle_seconds 未填写时的默认值。
+const DefaultCoveOneMigrationSettleSeconds = 10
+
+// CoveOneMigrationConfig 控制用户自助迁移到 CoveOne。
+// 配置文件和环境变量仅提供初始值：管理后台保存过设置后，以数据库中的配置为准。
+type CoveOneMigrationConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	// SharedSecret 与 CoveOne 的 apinode_migration.shared_secret 相同，至少 32 字节。
+	SharedSecret string `mapstructure:"shared_secret"`
+	// CallbackURL 是冻结完成后的回跳地址，绝不从请求参数读取。
+	CallbackURL string `mapstructure:"callback_url"`
+	// APIBaseURL 提示已迁移用户改用的网关地址；关闭迁移后仍用于提示。
+	APIBaseURL string `mapstructure:"api_base_url"`
+	// SettleSeconds 是冻结后等待迟到用量入账、再定稿金额的最短时间。
+	SettleSeconds int `mapstructure:"settle_seconds"`
+}
+
+// Normalize 去除首尾空白及网关地址末尾的斜杠。
+func (c *CoveOneMigrationConfig) Normalize() {
+	c.SharedSecret = strings.TrimSpace(c.SharedSecret)
+	c.CallbackURL = strings.TrimSpace(c.CallbackURL)
+	c.APIBaseURL = strings.TrimRight(strings.TrimSpace(c.APIBaseURL), "/")
+}
+
+// Validate 在启用迁移时要求各项配置完整有效。
+func (c CoveOneMigrationConfig) Validate() error {
+	if c.SettleSeconds < 0 {
+		return fmt.Errorf("coveone_migration.settle_seconds must not be negative")
+	}
+	if !c.Enabled {
+		return nil
+	}
+	if len(c.SharedSecret) < migrationproto.MinSharedSecretBytes {
+		return fmt.Errorf("coveone_migration.shared_secret: %w", migrationproto.ErrSecretTooShort)
+	}
+	if err := migrationproto.ValidateMigrationURL(c.CallbackURL); err != nil {
+		return fmt.Errorf("coveone_migration.callback_url: %w", err)
+	}
+	if err := migrationproto.ValidateMigrationURL(c.APIBaseURL); err != nil {
+		return fmt.Errorf("coveone_migration.api_base_url: %w", err)
+	}
+	return nil
+}
+
 // DashboardAggregationConfig 仪表盘预聚合配置
 type DashboardAggregationConfig struct {
 	// Enabled: 是否启用预聚合作业
@@ -2238,6 +2284,12 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 	cfg.OIDC.UserInfoUsernamePath = strings.TrimSpace(cfg.OIDC.UserInfoUsernamePath)
 	cfg.OIDC.UsePKCEExplicit = hasExplicitConfigOrEnv("oidc_connect.use_pkce", "OIDC_CONNECT_USE_PKCE")
 	cfg.OIDC.ValidateIDTokenExplicit = hasExplicitConfigOrEnv("oidc_connect.validate_id_token", "OIDC_CONNECT_VALIDATE_ID_TOKEN")
+	cfg.CoveOneMigration.Normalize()
+	if err := cfg.CoveOneMigration.Validate(); err != nil {
+		// 可在管理后台补全，不阻止启动。
+		slog.Warn("coveone_migration config is invalid; migration stays disabled until configured in the admin dashboard", "error", err)
+		cfg.CoveOneMigration.Enabled = false
+	}
 	cfg.Dashboard.KeyPrefix = strings.TrimSpace(cfg.Dashboard.KeyPrefix)
 	cfg.CORS.AllowedOrigins = normalizeStringSlice(cfg.CORS.AllowedOrigins)
 	cfg.Security.ResponseHeaders.AdditionalAllowed = normalizeStringSlice(cfg.Security.ResponseHeaders.AdditionalAllowed)
@@ -2739,6 +2791,13 @@ func setDefaults() {
 	viper.SetDefault("daily_checkin.recharge_window_days", DefaultDailyCheckinRechargeWindowDays)
 	viper.SetDefault("daily_checkin.min_recharge_amount", 1)
 	viper.SetDefault("daily_checkin.reward_tiers", DefaultDailyCheckinRewardTiers())
+
+	// CoveOne self-service migration
+	viper.SetDefault("coveone_migration.enabled", false)
+	viper.SetDefault("coveone_migration.shared_secret", "")
+	viper.SetDefault("coveone_migration.callback_url", "")
+	viper.SetDefault("coveone_migration.api_base_url", "")
+	viper.SetDefault("coveone_migration.settle_seconds", DefaultCoveOneMigrationSettleSeconds)
 
 	// Dashboard aggregation
 	viper.SetDefault("dashboard_aggregation.enabled", true)

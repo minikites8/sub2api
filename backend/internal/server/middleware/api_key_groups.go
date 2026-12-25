@@ -196,6 +196,9 @@ func selectAPIKeyRequestGroup(c *gin.Context, keys *service.APIKeyService, subsc
 				if err != nil {
 					return nil, err
 				}
+				if latest != nil && latest.User != nil && latest.User.IsMigrated() {
+					return nil, keys.UserMigratedError()
+				}
 				if latest == nil || latest.ID != key.ID || latest.UserID != key.UserID || latest.User == nil ||
 					!latest.User.IsActive() || !latest.IsActive() || latest.IsExpired() || latest.IsQuotaExhausted() {
 					return nil, infraerrors.Forbidden("MODEL_LISTING_UNAVAILABLE", "Model listing authorization changed")

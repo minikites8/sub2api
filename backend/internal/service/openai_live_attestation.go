@@ -17,20 +17,25 @@ import (
 
 const liveAttestationHeader = "x-oai-attestation"
 
-type liveAttestationAES struct {
+type jwtDerivedAES struct {
 	key [32]byte
 }
 
 func newLiveAttestationCipher(cfg *config.Config) SecretEncryptor {
+	return newJWTDerivedCipher(cfg, "sub2api/live-attestation/v1")
+}
+
+// newJWTDerivedCipher derives an AES-256-GCM key from the JWT secret; purpose separates keys per use.
+func newJWTDerivedCipher(cfg *config.Config, purpose string) SecretEncryptor {
 	if cfg == nil || strings.TrimSpace(cfg.JWT.Secret) == "" {
 		return nil
 	}
-	return &liveAttestationAES{
-		key: sha256.Sum256([]byte("sub2api/live-attestation/v1\x00" + cfg.JWT.Secret)),
+	return &jwtDerivedAES{
+		key: sha256.Sum256([]byte(purpose + "\x00" + cfg.JWT.Secret)),
 	}
 }
 
-func (c *liveAttestationAES) Encrypt(plaintext string) (string, error) {
+func (c *jwtDerivedAES) Encrypt(plaintext string) (string, error) {
 	block, err := aes.NewCipher(c.key[:])
 	if err != nil {
 		return "", err
@@ -41,16 +46,16 @@ func (c *liveAttestationAES) Encrypt(plaintext string) (string, error) {
 	}
 	nonce := make([]byte, gcm.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", fmt.Errorf("generate Live attestation nonce: %w", err)
+		return "", fmt.Errorf("generate nonce: %w", err)
 	}
 	encrypted := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
 	return base64.RawStdEncoding.EncodeToString(encrypted), nil
 }
 
-func (c *liveAttestationAES) Decrypt(ciphertext string) (string, error) {
+func (c *jwtDerivedAES) Decrypt(ciphertext string) (string, error) {
 	encrypted, err := base64.RawStdEncoding.DecodeString(ciphertext)
 	if err != nil {
-		return "", fmt.Errorf("decode Live attestation: %w", err)
+		return "", fmt.Errorf("decode ciphertext: %w", err)
 	}
 	block, err := aes.NewCipher(c.key[:])
 	if err != nil {
@@ -61,11 +66,11 @@ func (c *liveAttestationAES) Decrypt(ciphertext string) (string, error) {
 		return "", err
 	}
 	if len(encrypted) < gcm.NonceSize() {
-		return "", errors.New("encrypted Live attestation is too short")
+		return "", errors.New("ciphertext is too short")
 	}
 	plaintext, err := gcm.Open(nil, encrypted[:gcm.NonceSize()], encrypted[gcm.NonceSize():], nil)
 	if err != nil {
-		return "", fmt.Errorf("decrypt Live attestation: %w", err)
+		return "", fmt.Errorf("decrypt: %w", err)
 	}
 	return string(plaintext), nil
 }

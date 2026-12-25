@@ -170,6 +170,9 @@ func RegisterAdminRoutes(
 		// 鹈鹕测智用户展示
 		registerPelicanShowcaseRoutes(admin, h)
 
+		// 自助迁移到 CoveOne 的配置
+		registerCoveOneMigrationRoutes(admin, h)
+
 		// 渠道管理
 		registerChannelRoutes(admin, h)
 
@@ -1089,6 +1092,11 @@ func registerControlledExperimentRoutes(admin *gin.RouterGroup, h *handler.Handl
 	experiments.GET("/:id", h.Admin.ControlledExperiment.Report)
 	experiments.POST("/:id/start", h.Admin.ControlledExperiment.Start)
 	experiments.POST("/:id/stop", h.Admin.ControlledExperiment.Stop)
+}
+
+func registerCoveOneMigrationRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	admin.GET("/coveone-migration/config", h.ApinodeMigration.GetConfig)
+	admin.PUT("/coveone-migration/config", h.ApinodeMigration.UpdateConfig)
 }
 
 func registerPelicanShowcaseRoutes(admin *gin.RouterGroup, h *handler.Handlers) {

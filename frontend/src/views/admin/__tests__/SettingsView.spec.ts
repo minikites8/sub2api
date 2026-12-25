@@ -620,6 +620,7 @@ function mountView() {
         ProxySelector: true,
         ImageUpload: ImageUploadStub,
         BackupSettings: true,
+        CoveOneMigrationSettings: true,
         EmailTemplateEditor: true,
       },
       plugins: [createPinia()],

@@ -96,6 +96,11 @@ func (u *User) IsActive() bool {
 	return u.Status == StatusDisabled && u.DisabledUntil != nil && !time.Now().Before(*u.DisabledUntil)
 }
 
+// IsMigrated 报告用户是否已自助迁移到 CoveOne。
+func (u *User) IsMigrated() bool {
+	return u.Status == StatusMigrated
+}
+
 // CanBindGroup checks whether a user can bind to a given group.
 // For standard groups:
 //   - Public groups (non-exclusive): bindable by every user, unless the user has

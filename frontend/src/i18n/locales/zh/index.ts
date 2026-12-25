@@ -35,6 +35,7 @@ import channelMonitorV2 from './channelMonitorV2'
 import channelMonitorV3 from './channelMonitorV3'
 import supportTickets from './supportTickets'
 import batchImage from './batchImage'
+import coveoneMigration from './coveoneMigration'
 import admin from './admin'
 import misc from './misc'
 import legacy from './legacy'
@@ -77,6 +78,7 @@ export default mergeMissingLocaleKeys(mergeMissingLocaleKeys({
   requestTiming,
   latencyObservability,
   adminAccessKeys,
+  coveoneMigration,
   ...landing,
   ...common,
   ...dashboard,

@@ -195,6 +195,17 @@ const routes: RouteRecordRaw[] = [
       title: 'Public Transit'
     }
   },
+  {
+    // The page validates the migration link before asking the user to sign in.
+    path: '/migrate/coveone',
+    name: 'CoveOneMigration',
+    component: () => import('@/views/user/MigrateAuthorizeView.vue'),
+    meta: {
+      requiresAuth: false,
+      title: 'Migrate to CoveOne',
+      titleKey: 'coveoneMigration.title'
+    }
+  },
 
   // ==================== User Routes ====================
   {

@@ -1,0 +1,99 @@
+{
+  "secret": "migration-v1-test-secret-0123456789abcdef",
+  "intent": {
+    "payload": {
+      "v": 1,
+      "coveone_user_id": 42,
+      "coveone_email": "u@example.com",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "iat": 1798160400,
+      "exp": 1798161300,
+      "groups": {
+        "3": "openai",
+        "7": "anthropic"
+      },
+      "default_platform": ""
+    },
+    "token": "eyJ2IjoxLCJjb3Zlb25lX3VzZXJfaWQiOjQyLCJjb3Zlb25lX2VtYWlsIjoidUBleGFtcGxlLmNvbSIsIm5vbmNlIjoiMDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmYiLCJpYXQiOjE3OTgxNjA0MDAsImV4cCI6MTc5ODE2MTMwMCwiZ3JvdXBzIjp7IjMiOiJvcGVuYWkiLCI3IjoiYW50aHJvcGljIn0sImRlZmF1bHRfcGxhdGZvcm0iOiIifQ.b1e68bf8394f2a36711f7486053486dbd6b28c803e2561a57125afe45f616cd0"
+  },
+  "callback": {
+    "export_id": "mig_0123456789abcdef0123456789abcdef",
+    "nonce": "00112233445566778899aabbccddeeff",
+    "coveone_user_id": 42,
+    "signature": "a35ca878cb1a4b8ab8c9c36c8eda90e37ac7e60284e4d3728c4524a6b4623691"
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/api/v1/internal/migration/claim",
+      "timestamp": 1798160400,
+      "body": "{\"nonce\":\"00112233445566778899aabbccddeeff\",\"coveone_user_id\":42}",
+      "signature": "f8616de8572c7f106ad2e1d4286edc1718d113c6bae8ab05d6716a76fee9637f"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/internal/migration/ack",
+      "timestamp": 1798160400,
+      "body": "{\"export_id\":\"mig_0123456789abcdef0123456789abcdef\",\"coveone_user_id\":42,\"status\":\"completed\",\"imported_keys\":3,\"skipped_keys\":1}",
+      "signature": "d8c1c498ce417a6b0c36bbfe621a8b02523572128336e2d09ae394581744eccf"
+    }
+  ],
+  "claim_response": {
+    "v": 1,
+    "export_id": "mig_0123456789abcdef0123456789abcdef",
+    "nonce": "00112233445566778899aabbccddeeff",
+    "coveone_user_id": 42,
+    "apinode_user_id": 1001,
+    "apinode_email": "old@example.com",
+    "paid_usd": "12.34567890",
+    "gift_usd": "1.00000000",
+    "claimed_at": "2026-12-25T08:00:00Z",
+    "keys": [
+      {
+        "source_key_id": 55,
+        "key": "sk-test-not-a-real-key",
+        "name": "prod",
+        "source_group_id": 3,
+        "platform": "openai",
+        "expires_at": null,
+        "ip_whitelist": [],
+        "ip_blacklist": [],
+        "limits_cleared": true
+      }
+    ],
+    "skipped_keys": [
+      {
+        "source_key_id": 56,
+        "name": "old",
+        "key_hint": "sk-a…9f2c",
+        "reason": "group_unmapped"
+      }
+    ]
+  },
+  "ack_response": {
+    "export_id": "mig_0123456789abcdef0123456789abcdef",
+    "status": "completed"
+  },
+  "amounts": [
+    {
+      "usd": "0.00000000",
+      "microcredits": 0
+    },
+    {
+      "usd": "0.00000001",
+      "microcredits": 1
+    },
+    {
+      "usd": "1.00000000",
+      "microcredits": 100000000
+    },
+    {
+      "usd": "12.34567890",
+      "microcredits": 1234567890
+    },
+    {
+      "usd": "92233720368.54775807",
+      "microcredits": 9223372036854775807
+    }
+  ]
+}

@@ -1203,6 +1203,10 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 		if apiKey != nil && apiKey.ConcurrencyLimit > 0 {
 			var err error
 			groups, err = middleware2.RefreshModelListingGroups(c)
+			if errors.Is(err, service.ErrUserMigrated) {
+				writeOpenAIModelsError(c, http.StatusForbidden, "permission_error", pkgerrors.Message(err))
+				return
+			}
 			if err != nil {
 				writeOpenAIModelsError(c, http.StatusServiceUnavailable, "api_error", "Model listing authorization changed; please retry")
 				return

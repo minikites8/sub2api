@@ -1096,7 +1096,11 @@ func findActiveUserByID(ctx context.Context, client *dbent.Client, userID int64)
 		}
 		return nil, infraerrors.InternalServer("AUTH_IDENTITY_USER_LOOKUP_FAILED", "failed to load auth identity user").WithCause(err)
 	}
-	if !strings.EqualFold(strings.TrimSpace(userEntity.Status), service.StatusActive) {
+	status := strings.TrimSpace(userEntity.Status)
+	if strings.EqualFold(status, service.StatusMigrated) {
+		return nil, service.ErrUserMigrated
+	}
+	if !strings.EqualFold(status, service.StatusActive) {
 		return nil, service.ErrUserNotActive
 	}
 	return userEntity, nil
@@ -1957,7 +1961,7 @@ func (h *AuthHandler) ExchangePendingOAuthCompletion(c *gin.Context) {
 			response.ErrorFrom(c, err)
 			return
 		}
-		if err := ensureLoginUserActive(loginUser); err != nil {
+		if err := ensureLoginUserActive(h.authService, loginUser); err != nil {
 			clearCookies()
 			response.ErrorFrom(c, err)
 			return

@@ -8,6 +8,7 @@ const (
 	StatusUnused   = "unused"
 	StatusUsed     = "used"
 	StatusExpired  = "expired"
+	StatusMigrated = "migrated" // 用户已自助迁移到 CoveOne，状态不可逆
 )
 
 // Role constants

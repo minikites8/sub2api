@@ -189,6 +189,10 @@ type SettingService struct {
 	panelRateLimitCache atomic.Value
 	panelRateLimitSF    singleflight.Group
 
+	secretEncryptor       SecretEncryptor // 密钥仅在 cfg.Totp.EncryptionKeyConfigured 时固定不变
+	coveOneMigrationCache atomic.Value    // *cachedCoveOneMigrationConfig
+	coveOneMigrationSF    singleflight.Group
+
 	// gptAutoConfigCache holds the GPT-Auto shadow routing config
 	// (*cachedGPTAutoShadowConfig). Read on every sampled gateway request, so it
 	// must never block on the DB; gptAutoConfigSF collapses concurrent misses.

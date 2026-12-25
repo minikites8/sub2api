@@ -155,6 +155,7 @@ func registerRoutes(
 	routes.RegisterPublicRoutes(v1, h)
 	routes.RegisterPublicTransitRoutes(r, v1, h)
 	routes.RegisterUserRoutes(v1, h, jwtAuth, auditLog, settingService, panelRateLimiter)
+	routes.RegisterMigrationRoutes(v1, h, jwtAuth, auditLog, settingService, panelRateLimiter, redisClient)
 	routes.RegisterModelPlazaRoutes(v1, h, optionalJWTAuth, settingService, panelRateLimiter)
 	routes.RegisterPublicPelicanShowcaseRoutes(v1, h, apiKeyAuth, panelRateLimiter)
 	routes.RegisterAdminRoutes(v1, h, adminAuth, auditLog, stepUpAuth, settingService, panelRateLimiter)

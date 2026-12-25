@@ -975,9 +975,10 @@ func ProvideOpsIngressRejectAggregator(opsRepo OpsRepository, opsService *OpsSer
 }
 
 // ProvideSettingService wires SettingService with group reader and proxy repo.
-func ProvideSettingService(scopedKeys ScopedAdminKeyRepository, settingRepo SettingRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, cfg *config.Config) *SettingService {
+func ProvideSettingService(scopedKeys ScopedAdminKeyRepository, settingRepo SettingRepository, groupRepo GroupRepository, proxyRepo ProxyRepository, encryptor SecretEncryptor, cfg *config.Config) *SettingService {
 	svc := NewSettingService(settingRepo, cfg)
 	svc.scopedAdminKeyRepo = scopedKeys
+	svc.secretEncryptor = encryptor
 	svc.SetDefaultSubscriptionGroupReader(groupRepo)
 	svc.SetProxyRepository(proxyRepo)
 	if err := svc.LoadForwardedClientIPSettings(context.Background()); err != nil {
@@ -1074,10 +1075,12 @@ func ProvideAPIKeyServiceWithGroupProtection(
 	concurrencyService *ConcurrencyService, authority RegionalAuthAuthority,
 	schedulerSnapshotService *SchedulerSnapshotService,
 	autoCredit AutoCreditRepository, protection *GroupAntiDistillationService,
+	settingService *SettingService,
 ) (*APIKeyService, error) {
 	svc, err := ProvideAPIKeyService(apiKeyRepo, userRepo, groupRepo, userSubRepo, userGroupRateRepo, cache, cfg, billingCacheService, concurrencyService, schedulerSnapshotService, authority, autoCredit)
 	if err == nil {
 		svc.groupAntiDistillation = protection
+		svc.SetSettingService(settingService)
 	}
 	return svc, err
 }
@@ -1104,6 +1107,7 @@ var ProviderSet = wire.NewSet(
 	ProvideRedeemService,
 	ProvideDailyCheckinUserRepository,
 	ProvideDailyCheckinService,
+	NewApinodeMigrationService,
 	NewPromoService,
 	NewUsageService,
 	NewDashboardService,

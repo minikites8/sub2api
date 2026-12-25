@@ -18,9 +18,16 @@ import (
 func nextWithAPIKeyAdmissionOwner(c *gin.Context, apiKeyService *service.APIKeyService, credential string, trustedClientIP string, key *service.APIKey, googleStyle bool) {
 	var lookup func(context.Context, string) (*service.APIKey, error)
 	if apiKeyService != nil {
-		lookup = apiKeyService.GetByKey
+		baseLookup := apiKeyService.GetByKey
 		if isResponsesWebSocketRoute(c) {
-			lookup = apiKeyService.GetByKeyUncached
+			baseLookup = apiKeyService.GetByKeyUncached
+		}
+		lookup = func(ctx context.Context, credential string) (*service.APIKey, error) {
+			latest, err := baseLookup(ctx, credential)
+			if err == nil && latest != nil && latest.User != nil && latest.User.IsMigrated() {
+				return nil, apiKeyService.UserMigratedError()
+			}
+			return latest, err
 		}
 	}
 	if apiKeyService != nil && lookup != nil && len(key.ConfiguredGroupIDs()) > 1 && key.GroupID != nil {
@@ -79,6 +86,9 @@ func newAPIKeyAuthRevalidator(lookup func(context.Context, string) (*service.API
 		}
 		latest, err := lookup(ctx, credential)
 		if err != nil {
+			if errors.Is(err, service.ErrUserMigrated) {
+				return 0, service.NewAPIKeyQueueAuthRejected(err)
+			}
 			if errors.Is(err, service.ErrAPIKeyNotFound) {
 				return 0, service.NewAPIKeyQueueAuthRejected(infraerrors.Unauthorized("INVALID_API_KEY", "Invalid API key"))
 			}

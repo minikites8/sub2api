@@ -51,6 +51,7 @@ const (
 	opsCodeSubscriptionNotFound  = "SUBSCRIPTION_NOT_FOUND"
 	opsCodeSubscriptionInvalid   = "SUBSCRIPTION_INVALID"
 	opsCodeUserInactive          = "USER_INACTIVE"
+	opsCodeUserMigrated          = "USER_MIGRATED"
 	opsCodeInvalidAPIKey         = "INVALID_API_KEY"
 	opsCodeAPIKeyRequired        = "API_KEY_REQUIRED"
 	opsCodeAPIKeyExpired         = "API_KEY_EXPIRED"
@@ -2398,6 +2399,7 @@ func isOpsClientAuthError(code string, msg string) bool {
 		opsCodeAPIKeyDisabled,
 		opsCodeUserNotFound,
 		opsCodeUserInactive,
+		opsCodeUserMigrated,
 		opsCodeGroupDeleted,
 		opsCodeGroupDisabled,
 		opsCodeGroupBanned:

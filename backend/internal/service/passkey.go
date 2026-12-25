@@ -306,7 +306,8 @@ func (s *PasskeyService) FinishLogin(
 			return nil, ErrPasskeyVerify
 		}
 		account, lookupErr := s.userRepo.GetByID(ctx, record.UserID)
-		if lookupErr != nil || account == nil || !account.IsActive() {
+		// 已迁移账号放行到验签之后，由登录 handler 统一返回 USER_MIGRATED。
+		if lookupErr != nil || account == nil || (!account.IsActive() && !account.IsMigrated()) {
 			return nil, ErrPasskeyVerify
 		}
 		return s.loadWebAuthnUser(ctx, account, record.UserHandle)

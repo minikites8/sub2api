@@ -959,6 +959,32 @@ daily_checkin:
       weight: 0.05
 
 # =============================================================================
+# CoveOne Self-service Migration
+# 用户自助迁移到 CoveOne
+# Optional initial values. Configure it in Admin > System Settings > Features instead;
+# once saved there, the database config takes precedence and these values are ignored.
+# 可选的初始值，建议直接在「管理后台 > 系统设置 > 功能开关」中配置；
+# 在后台保存后以数据库中的配置为准，此处不再生效。
+# =============================================================================
+coveone_migration:
+  # Enable the authorization page and the server-to-server endpoints
+  # 是否开放授权迁移页面及服务间接口
+  enabled: false
+  # Shared HMAC secret, at least 32 bytes and identical on both sites.
+  # Prefer COVEONE_MIGRATION_SHARED_SECRET over storing it here.
+  # 两站相同的 HMAC 密钥，至少 32 字节；建议用环境变量注入。
+  shared_secret: ""
+  # CoveOne callback page, e.g. https://coveone.example.com/migrate/apinode/callback
+  # CoveOne 回跳页面（除 localhost 外必须为 HTTPS）
+  callback_url: ""
+  # CoveOne gateway base URL shown to migrated users. Keep it after disabling migration.
+  # 提示已迁移用户改用的 CoveOne 网关地址；关闭迁移后也应保留。
+  api_base_url: ""
+  # Seconds to wait after freezing before finalizing amounts, so late usage is settled.
+  # 冻结后等待迟到用量入账再定稿金额的秒数。
+  settle_seconds: 10
+
+# =============================================================================
 # Dashboard Aggregation Configuration
 # 仪表盘预聚合配置（重启生效）
 # =============================================================================

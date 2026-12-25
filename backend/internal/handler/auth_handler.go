@@ -105,12 +105,12 @@ type AuthResponse struct {
 	User         *dto.User `json:"user"`
 }
 
-func ensureLoginUserActive(user *service.User) error {
+func ensureLoginUserActive(authService *service.AuthService, user *service.User) error {
 	if user == nil {
 		return infraerrors.Unauthorized("INVALID_USER", "user not found")
 	}
 	if !user.IsActive() {
-		return service.ErrUserNotActive
+		return authService.InactiveUserError(user)
 	}
 	return nil
 }
@@ -122,7 +122,7 @@ func (h *AuthHandler) respondWithTokenPair(c *gin.Context, user *service.User) {
 }
 
 func respondWithTokenPair(c *gin.Context, authService *service.AuthService, user *service.User) {
-	if err := ensureLoginUserActive(user); err != nil {
+	if err := ensureLoginUserActive(authService, user); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -370,7 +370,7 @@ func (h *AuthHandler) Login2FA(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	if err := ensureLoginUserActive(user); err != nil {
+	if err := ensureLoginUserActive(h.authService, user); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}

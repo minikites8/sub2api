@@ -252,6 +252,7 @@ func ProvideHandlers(
 	asyncImageHandler *AsyncImageHandler,
 	batchImageHandler *BatchImageHandler,
 	gptAutoUserHandler *GPTAutoUserHandler,
+	apinodeMigrationHandler *ApinodeMigrationHandler,
 	_ *service.IdempotencyCoordinator,
 	_ *service.IdempotencyCleanupService,
 	_ *service.OpenAIQuotaAutoResetService,
@@ -286,6 +287,7 @@ func ProvideHandlers(
 		AsyncImage:       asyncImageHandler,
 		BatchImage:       batchImageHandler,
 		GPTAutoUser:      gptAutoUserHandler,
+		ApinodeMigration: apinodeMigrationHandler,
 	}
 }
 
@@ -320,6 +322,7 @@ var ProviderSet = wire.NewSet(
 	NewModelPlazaHandler,
 	NewAsyncImageHandler,
 	ProvideBatchImageHandler,
+	NewApinodeMigrationHandler,
 
 	// Admin handlers
 	admin.NewDashboardHandler,
