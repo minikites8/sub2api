@@ -586,6 +586,8 @@ func validateMigrationConfirm(input ApinodeMigrationConfirmInput, preview *Apino
 }
 
 // classifyMigrationKey 判定 Key 能否导入。额度用尽的 Key 视为带限额，而非已停用。
+// 当 CoveOne 未下发分组映射（intent.Groups 与 DefaultPlatform 均为空）时，跳过分组和平台限制，
+// 由用户在 CoveOne 侧自行选择要绑定的分组。
 func classifyMigrationKey(key ApinodeMigrationSourceKey, intent migrationproto.IntentPayload, now time.Time) (decision, reason string) {
 	switch {
 	case key.Status == StatusAPIKeyExpired || (key.ExpiresAt != nil && !now.Before(*key.ExpiresAt)):
@@ -594,24 +596,28 @@ func classifyMigrationKey(key ApinodeMigrationSourceKey, intent migrationproto.I
 		return MigrationKeySkip, migrationproto.SkipInactive
 	case validateCustomAPIKey(key.Key) != nil:
 		return MigrationKeySkip, migrationproto.SkipInvalidFormat
-	case key.GroupID <= 0:
-		return MigrationKeySkip, migrationproto.SkipNoGroup
 	}
-	switch key.Platform {
-	case PlatformOpenAI, PlatformAnthropic, PlatformGemini:
-	default:
-		return MigrationKeySkip, migrationproto.SkipPlatformUnsupported
+	if len(intent.Groups) > 0 || intent.DefaultPlatform != "" {
+		if key.GroupID <= 0 {
+			return MigrationKeySkip, migrationproto.SkipNoGroup
+		}
+		switch key.Platform {
+		case PlatformOpenAI, PlatformAnthropic, PlatformGemini:
+		default:
+			return MigrationKeySkip, migrationproto.SkipPlatformUnsupported
+		}
+		target, mapped := intent.Groups[strconv.FormatInt(key.GroupID, 10)]
+		if !mapped {
+			target = intent.DefaultPlatform
+		}
+		switch {
+		case target == "":
+			return MigrationKeySkip, migrationproto.SkipGroupUnmapped
+		case target != key.Platform:
+			return MigrationKeySkip, migrationproto.SkipPlatformMismatch
+		}
 	}
-	target, mapped := intent.Groups[strconv.FormatInt(key.GroupID, 10)]
-	if !mapped {
-		target = intent.DefaultPlatform
-	}
-	switch {
-	case target == "":
-		return MigrationKeySkip, migrationproto.SkipGroupUnmapped
-	case target != key.Platform:
-		return MigrationKeySkip, migrationproto.SkipPlatformMismatch
-	case key.HasLimits:
+	if key.HasLimits {
 		return MigrationKeyNeedsLimitClear, migrationproto.SkipHasLimits
 	}
 	return MigrationKeyImport, ""

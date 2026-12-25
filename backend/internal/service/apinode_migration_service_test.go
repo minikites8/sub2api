@@ -262,6 +262,30 @@ func TestMigrationClassifyKey(t *testing.T) {
 			require.Equal(t, tt.reason, reason)
 		})
 	}
+
+	// 未下发分组映射时，不因分组或平台跳过，由用户在 CoveOne 侧自行选择分组。
+	unmappedIntent := migrationproto.IntentPayload{Groups: map[string]string{}}
+	for _, tt := range []struct {
+		name     string
+		mutate   func(*ApinodeMigrationSourceKey)
+		decision string
+		reason   string
+	}{
+		{"无映射-无分组也可导入", func(k *ApinodeMigrationSourceKey) { k.GroupID = 0; k.Platform = "" }, MigrationKeyImport, ""},
+		{"无映射-其他平台也可导入", func(k *ApinodeMigrationSourceKey) { k.GroupID = 99; k.Platform = PlatformKiro }, MigrationKeyImport, ""},
+		{"无映射-带限额仍需确认清除", func(k *ApinodeMigrationSourceKey) { k.GroupID = 99; k.HasLimits = true }, MigrationKeyNeedsLimitClear, migrationproto.SkipHasLimits},
+		{"无映射-已停用仍跳过", func(k *ApinodeMigrationSourceKey) { k.Status = StatusAPIKeyDisabled }, MigrationKeySkip, migrationproto.SkipInactive},
+		{"无映射-已过期仍跳过", func(k *ApinodeMigrationSourceKey) { k.ExpiresAt = &past }, MigrationKeySkip, migrationproto.SkipExpired},
+		{"无映射-格式非法仍跳过", func(k *ApinodeMigrationSourceKey) { k.Key = "short" }, MigrationKeySkip, migrationproto.SkipInvalidFormat},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			key := migrationTestSnapshot().Keys[0]
+			tt.mutate(&key)
+			decision, reason := classifyMigrationKey(key, unmappedIntent, migrationTestNow)
+			require.Equal(t, tt.decision, decision)
+			require.Equal(t, tt.reason, reason)
+		})
+	}
 }
 
 func TestMigrationConfirmFreezesOnce(t *testing.T) {

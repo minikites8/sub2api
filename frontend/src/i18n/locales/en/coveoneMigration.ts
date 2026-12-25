@@ -27,7 +27,7 @@ export default {
   droppedSettings: 'Settings that will not be kept',
   notice: 'Before you migrate',
   noticeInvoice: 'Past orders cannot be invoiced on CoveOne. Request any invoices here first.',
-  noticeGateway: 'Service here stops as soon as you confirm. Point BASE_URL to CoveOne; migrated API keys stay the same.',
+  noticeGateway: 'Service here stops as soon as you confirm. Point BASE_URL to CoveOne; migrated API keys stay the same, and you will choose a group for them on CoveOne.',
   noticeFinalAmount: 'The final amount is set after all usage is settled and may be slightly lower than this preview.',
   subscriptions: 'These active subscriptions are not migrated and their remaining time will be lost:',
   subscriptionItem: '{name}, valid until {date}',

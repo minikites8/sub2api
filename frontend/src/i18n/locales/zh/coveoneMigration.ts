@@ -26,7 +26,7 @@ export default {
   droppedSettings: '以下设置不会保留',
   notice: '迁移须知',
   noticeInvoice: '历史订单不能在 CoveOne 开票，如需发票请先在本站申请。',
-  noticeGateway: '确认后本站立即停止服务，请将 BASE_URL 改为 CoveOne 的地址。已迁移的 API Key 保持不变。',
+  noticeGateway: '确认后本站立即停止服务，请将 BASE_URL 改为 CoveOne 的地址。已迁移的 API Key 保持不变，迁移完成后请在 CoveOne 为其选择分组。',
   noticeFinalAmount: '最终金额以冻结后结清全部用量为准，可能略低于预览。',
   subscriptions: '以下有效订阅不会迁移，剩余时长将作废：',
   subscriptionItem: '{name}，有效期至 {date}',
