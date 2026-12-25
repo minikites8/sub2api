@@ -450,12 +450,16 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', refreshLottery)
   document.removeEventListener('visibilitychange', refreshLottery)
   clearInterval(lotteryTimer)
-  document.body.style.overflow = ''
+  announcementStore.bellModalOpen = false
+  if (!announcementStore.currentPopup) {
+    document.body.style.overflow = ''
+  }
 })
 
 watch(
   [isModalOpen, detailModalOpen, () => announcementStore.currentPopup],
   ([modal, detail, popup]) => {
+    announcementStore.bellModalOpen = Boolean(modal || detail)
     document.body.style.overflow = (modal || detail || popup) ? 'hidden' : ''
   }
 )

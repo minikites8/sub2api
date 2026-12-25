@@ -131,23 +131,33 @@ function handleDismiss() {
   announcementStore.dismissPopup()
 }
 
-// Manage body overflow — only set, never unset (bell component handles restore)
+// Restore body overflow when the popup closes or unmounts so standalone routes
+// without AnnouncementBell (e.g. /migrate/coveone) do not get stuck locked.
+let lockedBodyScroll = false
+
+function releaseBodyScroll() {
+  if (!lockedBodyScroll) return
+  lockedBodyScroll = false
+  if (!announcementStore.bellModalOpen) {
+    document.body.style.overflow = ''
+  }
+}
+
 watch(
   displayedAnnouncement,
   (popup) => {
     if (popup) {
       document.body.style.overflow = 'hidden'
-    } else if (props.preview) {
-      document.body.style.overflow = ''
+      lockedBodyScroll = true
+    } else {
+      releaseBodyScroll()
     }
   },
   { immediate: true },
 )
 
 onBeforeUnmount(() => {
-  if (props.preview) {
-    document.body.style.overflow = ''
-  }
+  releaseBodyScroll()
 })
 </script>
 

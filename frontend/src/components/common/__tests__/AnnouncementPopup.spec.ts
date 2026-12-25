@@ -110,11 +110,14 @@ describe('AnnouncementPopup', () => {
     wrapper.unmount()
   })
 
-  it('keeps the existing user popup dismissal behavior', async () => {
+  it('keeps the existing user popup dismissal behavior and restores body scroll without AnnouncementBell', async () => {
     const store = useAnnouncementStore()
     store.currentPopup = announcement
-    const dismissPopup = vi.spyOn(store, 'dismissPopup').mockResolvedValue()
+    const dismissPopup = vi.spyOn(store, 'dismissPopup').mockImplementation(async () => {
+      store.currentPopup = null
+    })
     const wrapper = mount(AnnouncementPopup)
+    expect(document.body.style.overflow).toBe('hidden')
 
     const dismissButton = document.body.querySelector<HTMLButtonElement>(
       '[data-testid="announcement-popup-dismiss"]',
@@ -124,6 +127,20 @@ describe('AnnouncementPopup', () => {
 
     expect(dismissPopup).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('close')).toBeUndefined()
+    expect(document.body.style.overflow).toBe('')
+    wrapper.unmount()
+  })
+
+  it('keeps body scroll locked when dismissing a popup while the bell modal is open', async () => {
+    const store = useAnnouncementStore()
+    store.bellModalOpen = true
+    store.currentPopup = announcement
+    const wrapper = mount(AnnouncementPopup)
+    expect(document.body.style.overflow).toBe('hidden')
+
+    store.currentPopup = null
+    await wrapper.vm.$nextTick()
+    expect(document.body.style.overflow).toBe('hidden')
     wrapper.unmount()
   })
 })

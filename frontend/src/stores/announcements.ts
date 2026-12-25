@@ -12,6 +12,7 @@ export const useAnnouncementStore = defineStore('announcements', () => {
   const lastFetchTime = ref(0)
   const popupQueue = ref<UserAnnouncement[]>([])
   const currentPopup = ref<UserAnnouncement | null>(null)
+  const bellModalOpen = ref(false)
 
   // Session-scoped dedup set — not reactive, used as plain lookup only
   let shownPopupIds = new Set<number>()
@@ -130,6 +131,7 @@ export const useAnnouncementStore = defineStore('announcements', () => {
     shownPopupIds = new Set()
     popupQueue.value = []
     currentPopup.value = null
+    bellModalOpen.value = false
     loading.value = false
   }
 
@@ -138,6 +140,7 @@ export const useAnnouncementStore = defineStore('announcements', () => {
     announcements,
     loading,
     currentPopup,
+    bellModalOpen,
     // Getters
     unreadCount,
     // Actions
