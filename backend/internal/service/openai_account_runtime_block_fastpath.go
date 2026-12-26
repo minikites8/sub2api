@@ -640,6 +640,9 @@ func (s *OpenAIGatewayService) isOpenAIAccountRequestRuntimeBlocked(account *Acc
 		}
 		s.clearOpenAIAccountRuntimeBlockIfUnchanged(account.ID, snapshot)
 	}
+	if len(requestContext) > 0 && openAIModelTransientBypassed(requestContext[0]) {
+		return false
+	}
 	return s.isOpenAIAccountModelRuntimeBlocked(account, requestedModel)
 }
 

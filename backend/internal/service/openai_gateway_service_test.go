@@ -1782,6 +1782,7 @@ func TestOpenAIStreamingPostOutputDisconnectQuarantinesSharedProxyWithoutSameStr
 					"event: response.output_text.delta",
 					`data: {"type":"response.output_text.delta","delta":"partial"}`,
 					"",
+					"",
 				}, "\n")),
 				err: readErr,
 			},

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"time"
@@ -160,6 +161,53 @@ func (s *openAIAccountModelTransientState) isBlocked(accountID int64, model stri
 	entry.lastTouched = now
 	s.entries[key] = entry
 	return !entry.blockUntil.IsZero() && now.Before(entry.blockUntil)
+}
+
+// releaseBlock reopens a cooling account+model for a probe. The streak is kept,
+// so one more failure restores the long cooldown and only a success clears it.
+func (s *openAIAccountModelTransientState) releaseBlock(accountID int64, model string) {
+	key, ok := openAIAccountModelTransientKey(accountID, model)
+	if s == nil || !ok {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry, exists := s.entries[key]; exists {
+		entry.blockUntil = time.Time{}
+		s.entries[key] = entry
+	}
+}
+
+// hasActiveBlock gates the fail-open selection pass: a second pass is only
+// warranted while a cooldown is actually withholding capacity.
+func (s *openAIAccountModelTransientState) hasActiveBlock(now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range s.entries {
+		if now.Before(entry.blockUntil) {
+			return true
+		}
+	}
+	return false
+}
+
+// openAIModelTransientBypassKey marks a selection pass that must ignore the
+// transient account+model cooldown because no other account is available.
+type openAIModelTransientBypassKey struct{}
+
+func withOpenAIModelTransientBypass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, openAIModelTransientBypassKey{}, true)
+}
+
+func openAIModelTransientBypassed(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	bypassed, _ := ctx.Value(openAIModelTransientBypassKey{}).(bool)
+	return bypassed
 }
 
 func (s *openAIAccountModelTransientState) size() int {

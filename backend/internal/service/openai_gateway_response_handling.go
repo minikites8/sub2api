@@ -393,7 +393,14 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			clientDisconnected = true
 			return
 		}
-		if _, err := writePendingString("event: error\ndata: " + payload + "\n\n"); err != nil {
+		frame := "event: error\ndata: " + payload + "\n\n"
+		if eventInProgress {
+			// The stream broke inside an event. Dispatch it first, otherwise the
+			// client joins both data lines and cannot parse the error.
+			frame = "\n" + frame
+			eventInProgress = false
+		}
+		if _, err := writePendingString(frame); err != nil {
 			clientDisconnected = true
 			return
 		}
@@ -493,7 +500,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			if openAIStreamClientOutputStarted(c, clientOutputStarted) && !clientDisconnected {
 				s.recordOpenAIProxyStreamDisconnect(account, errors.New("stream ended before terminal event"), upstreamRequestID, resp)
 			}
-			return resultWithUsage(), fmt.Errorf("stream usage incomplete: missing terminal event")
+			return resultWithUsage(), newOpenAIUpstreamMissingTerminalError()
 		}
 		if sawFailedEvent {
 			if grokScopedFailure != nil {
@@ -553,7 +560,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			sendErrorEvent("response_too_large", "Upstream response exceeded the size limit")
 			return resultWithUsage(), scanErr, true
 		}
-		if !openAIStreamClientOutputStarted(c, clientOutputStarted) && !eventShouldFlush {
+		// An event still waiting for its blank line (eventShouldFlush) is only
+		// buffered here. The client has received nothing, so replay stays safe.
+		if !openAIStreamClientOutputStarted(c, clientOutputStarted) {
 			msg := "OpenAI stream disconnected before completion"
 			if errText := strings.TrimSpace(scanErr.Error()); errText != "" {
 				msg += ": " + errText
@@ -567,7 +576,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		s.recordOpenAIProxyStreamDisconnect(account, scanErr, upstreamRequestID, resp)
 		code, message := classifyOpenAIUpstreamStreamReadError(scanErr)
 		sendErrorEvent(code, message)
-		return resultWithUsage(), fmt.Errorf("stream read error: %w", scanErr), true
+		return resultWithUsage(), newOpenAIUpstreamStreamReadError(scanErr), true
 	}
 	processSSELineRaw := func(line string, queueDrained bool) {
 		if streamEarlyErr != nil {

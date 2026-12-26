@@ -44,6 +44,17 @@ func newOpenAIUpstreamStreamReadError(err error) error {
 	}
 }
 
+// newOpenAIUpstreamMissingTerminalError classifies a Responses stream that
+// closed cleanly after output but before response.completed/failed.
+func newOpenAIUpstreamMissingTerminalError() error {
+	code, message := classifyOpenAIUpstreamStreamReadError(ErrOpenAIUpstreamStreamTruncated)
+	return &openAIUpstreamStreamReadError{
+		cause:         errors.New("missing terminal event"),
+		clientCode:    code,
+		clientMessage: message,
+	}
+}
+
 // shouldClassifyOpenAIUpstreamStreamReadError excludes cancellation and
 // response-size enforcement from upstream retry.
 func shouldClassifyOpenAIUpstreamStreamReadError(err error, contexts ...context.Context) bool {

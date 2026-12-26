@@ -2835,13 +2835,13 @@ func (s *OpenAIGatewayService) SelectAccountWithSchedulerForImages(
 	return selection, decision, err
 }
 
-// selectAccountWithScheduler wraps selectAccountWithSchedulerOnce with a
-// fail-open second pass for the proxy stream circuit (#5056): when the only
-// reason no account is available is that every candidate sits behind a
-// quarantined proxy, the quarantine must degrade to a preference instead of
-// zeroing out capacity. The retry re-runs the exact same selection with the
-// quarantine checks bypassed, so healthy proxies always win the first pass
-// and quarantined ones only serve when nothing else can.
+// selectAccountWithScheduler wraps selectAccountWithSchedulerOnce with
+// fail-open passes for the two in-process breakers. When the only reason no
+// account is available is that every candidate sits behind a quarantined proxy
+// (#5056) or in the transient account+model cooldown, the breaker must degrade
+// to a preference instead of zeroing out capacity. Each retry re-runs the exact
+// same selection with that check bypassed, so healthy accounts always win the
+// first pass and withheld ones only serve when nothing else can.
 func (s *OpenAIGatewayService) selectAccountWithScheduler(
 	ctx context.Context,
 	groupID *int64,
@@ -2862,19 +2862,42 @@ func (s *OpenAIGatewayService) selectAccountWithScheduler(
 	if err == nil || openAIProxyStreamQuarantineBypassed(ctx) {
 		return selection, decision, err
 	}
-	if !errors.Is(err, ErrNoAvailableAccounts) && !errors.Is(err, ErrNoAvailableCompactAccounts) {
+	if !isOpenAINoAvailableAccounts(err) {
 		return selection, decision, err
 	}
-	// The circuit only ever quarantines PlatformOpenAI accounts.
+	// Both breakers only ever withhold PlatformOpenAI accounts.
 	if NormalizeOpenAICompatiblePlatform(platform) != PlatformOpenAI {
 		return selection, decision, err
 	}
-	blocked := s.getOpenAIProxyStreamCircuit().activeBlockCount(time.Now())
-	if blocked == 0 {
+	if blocked := s.getOpenAIProxyStreamCircuit().activeBlockCount(time.Now()); blocked > 0 {
+		s.logOpenAIProxyStreamQuarantineFailOpen(requestedModel, blocked)
+		ctx = withOpenAIProxyStreamQuarantineBypass(ctx)
+		selection, decision, err = s.selectAccountWithSchedulerOnce(ctx, groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform, previousResponseCanMove, useUpstreamTokenCost)
+		if !isOpenAINoAvailableAccounts(err) {
+			return selection, decision, err
+		}
+	}
+	// One relay blip leaves an account cooling for up to 45s after it recovers.
+	// If the remaining account then fails, answering 502 without trying the
+	// recovered one turns a survivable restart into a client-visible outage.
+	if !s.getOpenAIAccountModelTransientState().hasActiveBlock(time.Now()) {
 		return selection, decision, err
 	}
-	s.logOpenAIProxyStreamQuarantineFailOpen(requestedModel, blocked)
-	return s.selectAccountWithSchedulerOnce(withOpenAIProxyStreamQuarantineBypass(ctx), groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform, previousResponseCanMove, useUpstreamTokenCost)
+	selection, decision, err = s.selectAccountWithSchedulerOnce(withOpenAIModelTransientBypass(ctx), groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform, previousResponseCanMove, useUpstreamTokenCost)
+	if err == nil && selection != nil && selection.Account != nil && s.isOpenAIAccountModelRuntimeBlocked(selection.Account, requestedModel) {
+		// Final admission re-checks the cooldown, so release it for this probe.
+		s.getOpenAIAccountModelTransientState().releaseBlock(selection.Account.ID, canonicalOpenAIAccountSchedulingModel(selection.Account, requestedModel))
+		slog.Warn("openai_model_transient_fail_open",
+			"account_id", selection.Account.ID,
+			"model", requestedModel,
+			"excluded_accounts", len(excludedIDs),
+		)
+	}
+	return selection, decision, err
+}
+
+func isOpenAINoAvailableAccounts(err error) bool {
+	return errors.Is(err, ErrNoAvailableAccounts) || errors.Is(err, ErrNoAvailableCompactAccounts)
 }
 
 type openAIGroupPrivacyRequirementContextKey struct{}

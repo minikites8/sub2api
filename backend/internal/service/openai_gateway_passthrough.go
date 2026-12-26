@@ -2832,7 +2832,14 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 			upstreamRequestID,
 			err,
 		)
-		return resultWithUsage(), fmt.Errorf("stream read error: %w", err)
+		if pluginEventOpen && !pluginEarlyCommitted {
+			// Close the event the stream broke inside, so the handler's terminal
+			// event is not joined onto it.
+			if _, writeErr := fmt.Fprintln(w); writeErr != nil {
+				clientDisconnected = true
+			}
+		}
+		return resultWithUsage(), newOpenAIUpstreamStreamReadError(err)
 	}
 	if sawFailedEvent {
 		return resultWithUsage(), fmt.Errorf("upstream response failed: %s", failedMessage)
@@ -2848,7 +2855,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthroughWithImage(
 				s.newOpenAIStreamFailoverError(c, account, true, upstreamRequestID, nil, "OpenAI stream ended before a terminal event")
 		}
 		s.recordOpenAIProxyStreamDisconnect(account, errors.New("stream ended before terminal event"), upstreamRequestID, resp)
-		return resultWithUsage(), errors.New("stream usage incomplete: missing terminal event")
+		return resultWithUsage(), newOpenAIUpstreamMissingTerminalError()
 	}
 	if (sawDone || sawTerminalEvent) && !sawFailedEvent {
 		s.clearOpenAIProxyStreamDisconnect(account, resp)
