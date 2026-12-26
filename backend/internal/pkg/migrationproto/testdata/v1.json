@@ -47,6 +47,7 @@
     "apinode_email": "old@example.com",
     "paid_usd": "12.34567890",
     "gift_usd": "1.00000000",
+    "is_paid_user": true,
     "claimed_at": "2026-12-25T08:00:00Z",
     "keys": [
       {

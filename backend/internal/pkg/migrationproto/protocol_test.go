@@ -188,6 +188,19 @@ func TestWireFormatRoundTrip(t *testing.T) {
 			require.JSONEq(t, tc.raw, string(encoded))
 		})
 	}
+
+	t.Run("claim response omits false is_paid_user", func(t *testing.T) {
+		var resp ClaimResponse
+		require.NoError(t, json.Unmarshal(golden.ClaimResponse, &resp))
+		require.True(t, resp.IsPaidUser)
+		resp.IsPaidUser = false
+		encoded, err := json.Marshal(&resp)
+		require.NoError(t, err)
+		require.NotContains(t, string(encoded), "is_paid_user")
+		var decoded ClaimResponse
+		require.NoError(t, json.Unmarshal(encoded, &decoded))
+		require.False(t, decoded.IsPaidUser)
+	})
 }
 
 func TestAmounts(t *testing.T) {

@@ -72,6 +72,7 @@ type ApinodeMigrationSnapshot struct {
 	DebtUSD            string
 	AffiliateUSD       string
 	FrozenAffiliateUSD string
+	IsPaidUser         bool
 
 	HasFrozenBalance         bool
 	HasPendingPayment        bool
@@ -129,6 +130,7 @@ type ApinodeMigrationPreview struct {
 	AffiliateUSD        string                         `json:"affiliate_usd"`
 	DebtUSD             string                         `json:"debt_usd"`
 	FrozenAffiliateUSD  string                         `json:"frozen_affiliate_usd"`
+	IsPaidUser          bool                           `json:"is_paid_user"`
 	CreditsTotal        string                         `json:"credits_total"`
 	Blockers            []string                       `json:"blockers"`
 	ActiveSubscriptions []ApinodeMigrationSubscription `json:"active_subscriptions"`
@@ -184,9 +186,10 @@ type ApinodeMigrationExport struct {
 	Keys          []ApinodeMigrationExportKey
 	Options       ApinodeMigrationOptions
 	// 以下字段在首次 claim 时定稿。
-	PaidUSD   string
-	GiftUSD   string
-	ClaimedAt time.Time
+	PaidUSD    string
+	GiftUSD    string
+	IsPaidUser bool
+	ClaimedAt  time.Time
 }
 
 // ApinodeMigrationLiveKey 是 claim 时从 api_keys 实时读取的明文 Key，禁止写日志。
@@ -393,6 +396,7 @@ func (s *ApinodeMigrationService) Claim(ctx context.Context, req migrationproto.
 		ApinodeEmail:  export.ApinodeEmail,
 		PaidUSD:       export.PaidUSD,
 		GiftUSD:       export.GiftUSD,
+		IsPaidUser:    export.IsPaidUser,
 		ClaimedAt:     export.ClaimedAt.UTC(),
 		Keys:          []migrationproto.ClaimKey{},
 		SkippedKeys:   []migrationproto.SkippedKey{},
@@ -520,6 +524,7 @@ func buildMigrationPreview(intent migrationproto.IntentPayload, snapshot *Apinod
 		AffiliateUSD:        snapshot.AffiliateUSD,
 		DebtUSD:             snapshot.DebtUSD,
 		FrozenAffiliateUSD:  snapshot.FrozenAffiliateUSD,
+		IsPaidUser:          snapshot.IsPaidUser,
 		CreditsTotal:        total,
 		ActiveSubscriptions: append([]ApinodeMigrationSubscription{}, snapshot.Subscriptions...),
 		Keys:                make([]ApinodeMigrationPreviewKey, 0, len(snapshot.Keys)),

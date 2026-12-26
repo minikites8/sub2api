@@ -128,6 +128,7 @@ type ClaimResponse struct {
 	ApinodeEmail  string       `json:"apinode_email"`
 	PaidUSD       string       `json:"paid_usd"`
 	GiftUSD       string       `json:"gift_usd"`
+	IsPaidUser    bool         `json:"is_paid_user,omitempty"`
 	ClaimedAt     time.Time    `json:"claimed_at"`
 	Keys          []ClaimKey   `json:"keys"`
 	SkippedKeys   []SkippedKey `json:"skipped_keys"`

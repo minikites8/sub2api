@@ -23,6 +23,12 @@ var migrationPendingOrderStatuses = []string{
 	service.OrderStatusRefundPending,
 }
 
+// migrationPaidOrderStatuses 是认定为付费用户的已成交支付订单状态（不含全额退款）。
+var migrationPaidOrderStatuses = []string{
+	service.OrderStatusCompleted,
+	service.OrderStatusPartiallyRefunded,
+}
+
 // 等待迟到用量入账时建议的轮询间隔（秒）。
 const migrationPendingUsageRetrySeconds = 5
 
@@ -37,7 +43,7 @@ func NewApinodeMigrationRepository(db *sql.DB) service.ApinodeMigrationRepositor
 const selectMigrationExportSQL = `
 SELECT e.export_id, e.apinode_user_id, u.email, e.coveone_user_id, e.coveone_email, e.nonce, e.status,
        e.estimate, e.keys, e.options,
-       COALESCE(e.paid_usd::text, ''), COALESCE(e.gift_usd::text, ''), e.claimed_at
+       COALESCE(e.paid_usd::text, ''), COALESCE(e.gift_usd::text, ''), e.is_paid_user, e.claimed_at
 FROM apinode_migration_exports e
 JOIN users u ON u.id = e.apinode_user_id
 WHERE e.nonce = $1 AND e.coveone_user_id = $2`
@@ -195,6 +201,10 @@ SELECT u.email, u.role, u.status,
        GREATEST(-u.balance, 0)::numeric(20,8)::text,
        GREATEST(COALESCE(ua.aff_quota, 0) + matured.amount, 0)::numeric(20,8)::text,
        GREATEST(COALESCE(ua.aff_frozen_quota, 0) - matured.amount, 0)::numeric(20,8)::text,
+       (
+           GREATEST(u.balance - u.gift_balance, 0) > 0
+           OR EXISTS (SELECT 1 FROM payment_orders p WHERE p.user_id = u.id AND p.status = ANY($3))
+       ),
        u.frozen_balance > 0 OR u.frozen_gift_balance > 0,
        EXISTS (SELECT 1 FROM payment_orders p WHERE p.user_id = u.id AND p.status = ANY($2)),
        EXISTS (SELECT 1 FROM auto_credit_ledger l WHERE l.user_id = u.id AND l.status = 'pending')
@@ -205,9 +215,9 @@ CROSS JOIN LATERAL (
     FROM user_affiliate_ledger l
     WHERE l.user_id = u.id AND l.frozen_until IS NOT NULL AND l.frozen_until <= NOW()
 ) matured
-WHERE u.id = $1`, userID, pq.Array(migrationPendingOrderStatuses)).Scan(
+WHERE u.id = $1`, userID, pq.Array(migrationPendingOrderStatuses), pq.Array(migrationPaidOrderStatuses)).Scan(
 		&s.Email, &s.Role, &s.Status, &s.PaidUSD, &s.GiftUSD, &s.DebtUSD, &s.AffiliateUSD, &s.FrozenAffiliateUSD,
-		&s.HasFrozenBalance, &s.HasPendingPayment, &s.HasOutstandingAutoCredit)
+		&s.IsPaidUser, &s.HasFrozenBalance, &s.HasPendingPayment, &s.HasOutstandingAutoCredit)
 	if err != nil {
 		return nil, fmt.Errorf("load migration balances: %w", err)
 	}
@@ -335,7 +345,11 @@ WITH amounts AS (
     SELECT u.balance,
            GREATEST(u.balance - u.gift_balance, 0) AS paid,
            LEAST(u.gift_balance, GREATEST(u.balance, 0)) AS gift,
-           GREATEST(COALESCE(ua.aff_quota, 0), 0) AS affiliate
+           GREATEST(COALESCE(ua.aff_quota, 0), 0) AS affiliate,
+           (
+               GREATEST(u.balance - u.gift_balance, 0) > 0
+               OR EXISTS (SELECT 1 FROM payment_orders p WHERE p.user_id = u.id AND p.status = ANY($3))
+           ) AS is_paid_user
     FROM users u
     LEFT JOIN user_affiliates ua ON ua.user_id = u.id
     WHERE u.id = $2
@@ -346,9 +360,10 @@ SET status = 'claimed',
     paid_usd = a.paid,
     gift_usd = a.gift + a.affiliate,
     affiliate_usd = a.affiliate,
+    is_paid_user = a.is_paid_user,
     claimed_at = NOW()
 FROM amounts a
-WHERE e.export_id = $1`, []any{exportID, userID}},
+WHERE e.export_id = $1`, []any{exportID, userID, pq.Array(migrationPaidOrderStatuses)}},
 		{"clear affiliate quota", `UPDATE user_affiliates SET aff_quota = 0, updated_at = NOW() WHERE user_id = $1 AND aff_quota > 0`, []any{userID}},
 		{"clear daily check-in rewards", `UPDATE daily_checkin_rewards SET remaining_amount = 0, updated_at = NOW() WHERE user_id = $1 AND remaining_amount > 0`, []any{userID}},
 		{"clear balance", `
@@ -404,7 +419,7 @@ func scanMigrationExport(row *sql.Row) (*service.ApinodeMigrationExport, error) 
 	var claimedAt sql.NullTime
 	err := row.Scan(&export.ExportID, &export.ApinodeUserID, &export.ApinodeEmail, &export.CoveOneUserID,
 		&export.CoveOneEmail, &export.Nonce, &export.Status, &estimate, &keys, &options,
-		&export.PaidUSD, &export.GiftUSD, &claimedAt)
+		&export.PaidUSD, &export.GiftUSD, &export.IsPaidUser, &claimedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, service.ErrMigrationExportNotFound
 	}

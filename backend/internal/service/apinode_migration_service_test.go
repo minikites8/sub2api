@@ -97,7 +97,7 @@ func migrationTestSnapshot() *ApinodeMigrationSnapshot {
 	return &ApinodeMigrationSnapshot{
 		Email: "u@example.com", Role: RoleUser, Status: StatusActive,
 		PaidUSD: "12.34567890", GiftUSD: "0.50000000", DebtUSD: "0.00000000",
-		AffiliateUSD: "0.50000000", FrozenAffiliateUSD: "0.00000000",
+		AffiliateUSD: "0.50000000", FrozenAffiliateUSD: "0.00000000", IsPaidUser: true,
 		Keys: []ApinodeMigrationSourceKey{
 			{ID: 55, Key: migrationTestKey, Name: "prod", Status: StatusAPIKeyActive, GroupID: 3, Platform: PlatformOpenAI},
 			{ID: 56, Key: migrationTestKey, Name: "limited", Status: StatusAPIKeyQuotaExhausted, GroupID: 3, Platform: PlatformOpenAI, HasLimits: true},
@@ -194,6 +194,7 @@ func TestMigrationPreview(t *testing.T) {
 	preview, err := svc.Preview(ctx, 1001, migrationTestIntent(t, nil))
 	require.NoError(t, err)
 	require.Equal(t, "1334.567890", preview.CreditsTotal)
+	require.True(t, preview.IsPaidUser)
 	require.True(t, preview.EmailMatches)
 	require.Empty(t, preview.Blockers)
 	require.Equal(t, MigrationKeyImport, preview.Keys[0].Decision)
@@ -391,7 +392,7 @@ func TestMigrationClaim(t *testing.T) {
 		export: &ApinodeMigrationExport{
 			ExportID: "mig_" + migrationTestNonce, ApinodeUserID: 1001, ApinodeEmail: "old@example.com",
 			CoveOneUserID: 42, Nonce: migrationTestNonce, Status: MigrationExportFrozen,
-			PaidUSD: "12.34567890", GiftUSD: "1.00000000", ClaimedAt: migrationTestNow,
+			PaidUSD: "12.34567890", GiftUSD: "1.00000000", IsPaidUser: true, ClaimedAt: migrationTestNow,
 			Keys: []ApinodeMigrationExportKey{
 				{SourceKeyID: 55, Name: "prod", SourceGroupID: 3, Platform: PlatformOpenAI, LimitsCleared: true},
 				{SourceKeyID: 56, Name: "old", KeyHint: "sk-a…9f2c", SkipReason: migrationproto.SkipGroupUnmapped},
@@ -419,6 +420,7 @@ func TestMigrationClaim(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "12.34567890", resp.PaidUSD)
 	require.Equal(t, "1.00000000", resp.GiftUSD)
+	require.True(t, resp.IsPaidUser)
 	require.Equal(t, []migrationproto.ClaimKey{{
 		SourceKeyID: 55, Key: migrationTestKey, Name: "prod", SourceGroupID: 3, Platform: PlatformOpenAI,
 		IPWhitelist: []string{}, IPBlacklist: []string{}, LimitsCleared: true,

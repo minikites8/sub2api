@@ -57,6 +57,7 @@ func TestApinodeMigrationRepositoryLifecycle(t *testing.T) {
 	require.Equal(t, "0.00000000", snapshot.DebtUSD)
 	require.Equal(t, "0.50000000", snapshot.AffiliateUSD)
 	require.Equal(t, "0.50000000", snapshot.FrozenAffiliateUSD)
+	require.True(t, snapshot.IsPaidUser)
 	require.False(t, snapshot.HasFrozenBalance || snapshot.HasPendingPayment || snapshot.HasOutstandingAutoCredit)
 	require.Len(t, snapshot.Keys, 1)
 	require.True(t, snapshot.Keys[0].HasLimits)
@@ -90,6 +91,7 @@ func TestApinodeMigrationRepositoryLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "12.34567890", claimed.PaidUSD)
 		require.Equal(t, "1.49999999", claimed.GiftUSD)
+		require.True(t, claimed.IsPaidUser)
 		require.Equal(t, key.Key, live[key.ID].Key)
 	}
 	var balance, gift, affiliate string
@@ -128,6 +130,7 @@ func TestApinodeMigrationRepositoryDebtAndTargetConflict(t *testing.T) {
 	require.Empty(t, live)
 	require.Equal(t, "0.00000000", claimed.PaidUSD)
 	require.Equal(t, "0.00000000", claimed.GiftUSD)
+	require.False(t, claimed.IsPaidUser)
 	var balance string
 	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT balance::text FROM users WHERE id = $1`, user.ID).Scan(&balance))
 	require.Equal(t, "-2.50000000", balance)
